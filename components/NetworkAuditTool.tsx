@@ -28,9 +28,26 @@ export default function NetworkAuditTool() {
     setRunning(false)
   }
 
-  const downloadReport = () => {
+  const downloadReport = async () => {
     if (!report) return
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' })
+    // A6-006: this is a self-generated, client-side report. We attach a SHA-256
+    // integrity digest of the exact report payload so anyone can verify the file
+    // has not been altered since download — but we do NOT call it "signed": a
+    // browser-side signature would use a key the page itself holds and proves
+    // nothing to a third party. The label and the embedded note say so plainly.
+    const payload = JSON.stringify(report, null, 2)
+    let integritySha256 = 'unavailable'
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload))
+      integritySha256 = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('')
+    } catch { /* digest unavailable — leave marked unavailable rather than imply integrity */ }
+    const envelope = {
+      report,
+      integritySha256,
+      integrityNote: 'SHA-256 digest of this file\'s `report` field, computed on your device. This is an integrity checksum you can re-verify locally — not a cryptographic signature and not third-party attestation.',
+      generatedAt: new Date().toISOString(),
+    }
+    const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
     a.download = `commandeditor-no-upload-audit-${Date.now()}.json`
@@ -77,7 +94,7 @@ export default function NetworkAuditTool() {
           <div className="px-4 py-3 rounded-xl text-center"
                style={{ background: report.verdict === 'CLEAN' ? 'var(--green-light)' : 'var(--red-light, #fee2e2)' }}>
             <p className="font-bold text-sm">
-              {report.verdict === 'CLEAN' ? '✓ No cross-origin data-bearing requests observed (evidence, not a guarantee)' : `⚠ ${report.requests.filter(r => !r.analytics && !r.sameOrigin).length} cross-origin request${report.requests.filter(r => !r.analytics && !r.sameOrigin).length !== 1 ? 's' : ''} observed — review the list below`}
+              {report.verdict === 'CLEAN' ? '✓ No data-bearing egress requests observed (evidence, not a guarantee)' : `⚠ ${report.egressRequests} data-bearing request${report.egressRequests !== 1 ? 's' : ''} observed — review the list below`}
             </p>
             <p className="text-xs mt-1" style={{ color: 'var(--ink-muted)' }}>
               {(report.durationMs / 1000).toFixed(0)}s window · {report.totalBytesOut.toLocaleString()} document bytes out
@@ -98,7 +115,7 @@ export default function NetworkAuditTool() {
               ))}
             </div>
           )}
-          <button onClick={downloadReport} className="btn-ghost text-xs w-full">⬇ Download signed audit report (JSON)</button>
+          <button onClick={downloadReport} className="btn-ghost text-xs w-full">⬇ Download audit report (JSON + SHA-256 integrity digest)</button>
         </div>
       )}
     </div>

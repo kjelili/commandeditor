@@ -17,9 +17,11 @@ await ok('valid single-signer certificate is accepted', async () => {
   const A = new CryptoSigner(); const idA = await A.generateIdentity('A', 'a@x')
   const bytes = enc('final contract v1')
   const h = await hashOf(A, bytes)
-  const mh = await A.computeManifestHash(h, [idA], [])
+  const createdAt = Date.now()
+  const certificateId = await A.deriveCertificateId(h, createdAt)
+  const mh = await A.computeManifestHash(h, [idA], [], { certificateId, createdAt, documentName: 'c.pdf' })
   const eA = await A.createAuditEntry('signed', idA, h, { manifestHash: mh })
-  const cert = await A.createCertificate('c.pdf', bytes, [idA], [], [eA])
+  const cert = await A.createCertificate('c.pdf', bytes, [idA], [], [eA], { certificateId, createdAt })
   assert.equal((await A.verifyCertificate(cert, bytes)).valid, true)
 })
 
@@ -40,10 +42,12 @@ await ok('CE-001: two registered signers, both signed this document → valid', 
   const B = new CryptoSigner(); const idB = await B.generateIdentity('B', 'b@x')
   const bytes = enc('two-party agreement')
   const h = await hashOf(A, bytes)
-  const mh = await A.computeManifestHash(h, [idA, idB], [])
+  const createdAt = Date.now()
+  const certificateId = await A.deriveCertificateId(h, createdAt)
+  const mh = await A.computeManifestHash(h, [idA, idB], [], { certificateId, createdAt, documentName: 'c.pdf' })
   const eA = await A.createAuditEntry('signed', idA, h, { manifestHash: mh }) // signed with A's own key
   const eB = await B.createAuditEntry('signed', idB, h, { manifestHash: mh }) // signed with B's own key
-  const cert = await A.createCertificate('c.pdf', bytes, [idA, idB], [], [eA, eB])
+  const cert = await A.createCertificate('c.pdf', bytes, [idA, idB], [], [eA, eB], { certificateId, createdAt })
   assert.equal((await A.verifyCertificate(cert, bytes)).valid, true)
 })
 
@@ -74,10 +78,12 @@ await ok('CE-001: end-to-end signing workflow (final-PDF binding) verifies', asy
   const finalBytes = await doc2.save()
 
   const finalHash = await (A as any).hashBytes(finalBytes)
-  const mh = await A.computeManifestHash(finalHash, [idA, idB], [])
+  const createdAt = Date.now()
+  const certificateId = await A.deriveCertificateId(finalHash, createdAt)
+  const mh = await A.computeManifestHash(finalHash, [idA, idB], [], { certificateId, createdAt, documentName: 'c.pdf' })
   const eA = await A.createAuditEntry('signed', idA, finalHash, { manifestHash: mh })
   const eB = await B.createAuditEntry('signed', idB, finalHash, { manifestHash: mh })
-  const cert = await A.createCertificate('c.pdf', finalBytes, [idA, idB], [], [eA, eB])
+  const cert = await A.createCertificate('c.pdf', finalBytes, [idA, idB], [], [eA, eB], { certificateId, createdAt })
 
   const good = await A.verifyCertificate(cert, finalBytes)
   assert.equal(good.valid, true, 'cert must verify against the FINAL delivered PDF')
