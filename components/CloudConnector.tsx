@@ -20,7 +20,7 @@ import {
   DESKTOP_RELAY_ORIGIN,
 } from '../lib/cloudDesktopAuth';
 import { IS_DESKTOP } from '../utils/platform';
-import { generateOAuthState, storeOAuthState, validateOAuthState } from '../lib/oauthState';
+import { beginPkce, completePkce, exchangeCodeForToken } from '../lib/oauthPkce';
 
 interface Props {
   onFileSelect: (bytes: Uint8Array, name: string) => void;
@@ -91,7 +91,7 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
   };
 
   // ===== GOOGLE DRIVE =====
-  const authGoogleDrive = () => {
+  const authGoogleDrive = async () => {
     const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '';
     if (!clientId) {
       setErrorMsg('Google Drive is not configured in this build (missing NEXT_PUBLIC_GOOGLE_CLIENT_ID).');
@@ -124,37 +124,45 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
 
     const redirectUri = `${window.location.origin}/api/auth/google/callback`;
 
-    // A6-005: cryptographically-secure state, stored for one-time validation.
-    const state = generateOAuthState();
-    storeOAuthState('google_drive', state);
+    // A6-005 follow-up: PKCE authorization-code flow (no token in the URL).
+    const { state, challenge } = await beginPkce('google_drive');
 
     const url = `https://accounts.google.com/o/oauth2/v2/auth?` +
       `client_id=${clientId}&` +
       `redirect_uri=${encodeURIComponent(redirectUri)}&` +
-      `response_type=token&` +
+      `response_type=code&` +
       `scope=${encodeURIComponent(scope)}&` +
       `state=${encodeURIComponent(state)}&` +
-      `prompt=consent`;
+      `code_challenge=${challenge}&code_challenge_method=S256&` +
+      `access_type=offline&prompt=consent`;
 
-    // For pure client-side without backend, use popup + postMessage
     const popup = window.open(url, 'google_auth', 'width=500,height=600');
 
-    window.addEventListener('message', (event) => {
+    window.addEventListener('message', async (event) => {
       if (event.origin !== window.location.origin) return;
       if (event.data?.type === 'oauth_callback' && event.data.provider === 'google_drive') {
-        // A6-005: reject a callback whose state does not match the one we issued.
-        if (!validateOAuthState('google_drive', event.data.state)) {
+        // Validate state + recover the PKCE verifier (one-time).
+        const pkce = completePkce('google_drive', event.data.state);
+        if (!pkce) {
           setErrorMsg('Sign-in rejected: security token mismatch. Please try again.');
           popup?.close();
           return;
         }
-        const authState: CloudAuthState = {
-          provider: 'google_drive',
-          accessToken: event.data.access_token,
-          expiresAt: Date.now() + (event.data.expires_in * 1000),
-          scope: [scope],
-        };
-        saveAuthState('google_drive', authState);
+        try {
+          const tok = await exchangeCodeForToken({
+            tokenUrl: 'https://oauth2.googleapis.com/token',
+            clientId, code: event.data.code, verifier: pkce.verifier, redirectUri,
+          });
+          saveAuthState('google_drive', {
+            provider: 'google_drive',
+            accessToken: tok.accessToken,
+            expiresAt: Date.now() + (tok.expiresIn * 1000),
+            scope: [scope],
+          });
+          listGoogleDriveFiles();
+        } catch (e: any) {
+          setErrorMsg(e?.message || 'Google sign-in failed.');
+        }
         popup?.close();
       }
     }, { once: true });
@@ -314,7 +322,7 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
   };
 
   // ===== DROPBOX =====
-  const authDropbox = () => {
+  const authDropbox = async () => {
     const clientId = process.env.NEXT_PUBLIC_DROPBOX_CLIENT_ID || '';
     if (!clientId) {
       setErrorMsg('Dropbox is not configured in this build (missing NEXT_PUBLIC_DROPBOX_CLIENT_ID).');
@@ -346,33 +354,43 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
     // Implicit token flow returns a short-lived (~4h) access token in the URL
     // fragment. token_access_type=offline is only valid for the auth-code flow
     // (response_type=code) and Dropbox rejects it here — so it must be omitted.
-    const state = generateOAuthState();
-    storeOAuthState('dropbox', state);
+    const { state, challenge } = await beginPkce('dropbox');
 
     const url = `https://www.dropbox.com/oauth2/authorize?` +
       `client_id=${clientId}&` +
       `redirect_uri=${encodeURIComponent(redirectUri)}&` +
       `scope=${encodeURIComponent('files.metadata.read files.content.read files.content.write')}&` +
       `state=${encodeURIComponent(state)}&` +
-      `response_type=token`;
+      `code_challenge=${challenge}&code_challenge_method=S256&` +
+      `token_access_type=online&` +
+      `response_type=code`;
 
     const popup = window.open(url, 'dropbox_auth', 'width=500,height=600');
 
-    window.addEventListener('message', (event) => {
+    window.addEventListener('message', async (event) => {
       if (event.origin !== window.location.origin) return;
       if (event.data?.type === 'oauth_callback' && event.data.provider === 'dropbox') {
-        if (!validateOAuthState('dropbox', event.data.state)) {
+        const pkce = completePkce('dropbox', event.data.state);
+        if (!pkce) {
           setErrorMsg('Sign-in rejected: security token mismatch. Please try again.');
           popup?.close();
           return;
         }
-        const authState: CloudAuthState = {
-          provider: 'dropbox',
-          accessToken: event.data.access_token,
-          expiresAt: Date.now() + (4 * 60 * 60 * 1000), // Dropbox tokens are 4 hours
-          scope: ['files.content.read', 'files.content.write'],
-        };
-        saveAuthState('dropbox', authState);
+        try {
+          const tok = await exchangeCodeForToken({
+            tokenUrl: 'https://api.dropboxapi.com/oauth2/token',
+            clientId, code: event.data.code, verifier: pkce.verifier, redirectUri,
+          });
+          saveAuthState('dropbox', {
+            provider: 'dropbox',
+            accessToken: tok.accessToken,
+            expiresAt: Date.now() + ((tok.expiresIn || 4 * 60 * 60) * 1000),
+            scope: ['files.content.read', 'files.content.write'],
+          });
+          listDropboxFiles();
+        } catch (e: any) {
+          setErrorMsg(e?.message || 'Dropbox sign-in failed.');
+        }
         popup?.close();
       }
     }, { once: true });
@@ -542,7 +560,7 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
   };
 
   // ===== ONEDRIVE =====
-  const authOneDrive = () => {
+  const authOneDrive = async () => {
     const clientId = process.env.NEXT_PUBLIC_ONEDRIVE_CLIENT_ID || '';
     if (!clientId) {
       setErrorMsg('OneDrive is not configured in this build (missing NEXT_PUBLIC_ONEDRIVE_CLIENT_ID).');
@@ -578,38 +596,47 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
     // signed into an org tenant (e.g. a university) that doesn't have the app.
     // If org/work OneDrive is needed later, register the app as multi-tenant
     // and switch this back to /common.
-    const state = generateOAuthState();
-    storeOAuthState('onedrive', state);
+    const { state, challenge } = await beginPkce('onedrive');
 
     const url = `https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?` +
       `client_id=${clientId}&` +
       `redirect_uri=${encodeURIComponent(redirectUri)}&` +
-      `response_type=token&` +
-      `scope=${encodeURIComponent(scope)}&` +
-      `state=${encodeURIComponent(state)}`;
+      `response_type=code&` +
+      `scope=${encodeURIComponent(scope + ' offline_access')}&` +
+      `state=${encodeURIComponent(state)}&` +
+      `code_challenge=${challenge}&code_challenge_method=S256`;
 
     const popup = window.open(url, 'onedrive_auth', 'width=500,height=600');
 
-    window.addEventListener('message', (event) => {
+    window.addEventListener('message', async (event) => {
       if (event.origin !== window.location.origin) return;
       if (event.data?.type === 'oauth_callback' && event.data.provider === 'onedrive') {
-        if (!validateOAuthState('onedrive', event.data.state)) {
+        const pkce = completePkce('onedrive', event.data.state);
+        if (!pkce) {
           setErrorMsg('Sign-in rejected: security token mismatch. Please try again.');
           popup?.close();
           return;
         }
-        const authState: CloudAuthState = {
-          provider: 'onedrive',
-          accessToken: event.data.access_token,
-          expiresAt: Date.now() + (event.data.expires_in * 1000),
-          scope: [scope],
-        };
-        saveAuthState('onedrive', authState);
+        try {
+          const tok = await exchangeCodeForToken({
+            tokenUrl: 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token',
+            clientId, code: event.data.code, verifier: pkce.verifier, redirectUri,
+          });
+          saveAuthState('onedrive', {
+            provider: 'onedrive',
+            accessToken: tok.accessToken,
+            expiresAt: Date.now() + (tok.expiresIn * 1000),
+            scope: [scope],
+          });
+          listOneDriveFiles();
+        } catch (e: any) {
+          setErrorMsg(e?.message || 'OneDrive sign-in failed.');
+        }
         popup?.close();
+        return;
       }
     }, { once: true });
   };
-
   // Provider selection handler
   const handleProviderSelect = (provider: CloudProvider) => {
     if (!isCloudProviderConfigured(provider)) {
