@@ -142,7 +142,7 @@ export class CryptoSigner {
     const manifest = {
       documentHash,
       signers: (signers || []).map((s) => ({ id: s.id, name: s.name, email: s.email, publicKeyJwk: s.publicKeyJwk })),
-      fields: (fields || []).map((f) => ({ id: f.id, signerId: f.signerId, pageIndex: f.pageIndex, x: f.x, y: f.y, width: f.width, height: f.height })),
+      fields: (fields || []).map((f) => ({ id: f.id, signerId: f.signerId, pageIndex: f.pageIndex, x: f.x, y: f.y, width: f.width, height: f.height, signed: !!f.signed })),
     }
     return this.hashString(this.canonical(manifest))
   }
@@ -200,19 +200,28 @@ export class CryptoSigner {
         } else {
           if (entry.action === 'signed') {
             // CE-001: bind the signature to THIS document.
-            const manifestOk = (entry.details as any)?.manifestHash === undefined
-              || (entry.details as any).manifestHash === expectedManifest;
+            // A5-002: require an authenticated manifest (no legacy bypass) and
+            // bind the declared signer identity to the key that actually verified.
+            const providedManifest = (entry.details as any)?.manifestHash;
+            const declared = (cert.signers || []).find((sg) => sg.id === entry.actor.id);
+            const identityOk = !!declared
+              && JSON.stringify(declared.publicKeyJwk) === JSON.stringify(entry.actor.publicKeyJwk);
             if (entry.documentHash !== cert.documentHash) {
               signaturesValid = false;
               details.push(`✗ Signature from ${entry.actor.name} is for a different document`);
-            } else if (!manifestOk) {
-              // A4-2: the signer list / fields were altered or a signer removed.
+            } else if (providedManifest === undefined) {
+              signaturesValid = false;
+              details.push(`✗ Signature from ${entry.actor.name} has no authenticated manifest (unverifiable / legacy)`);
+            } else if (providedManifest !== expectedManifest) {
               signaturesValid = false;
               details.push(`✗ Certificate manifest altered — signature from ${entry.actor.name} no longer covers the current signer list / fields`);
+            } else if (!identityOk) {
+              signaturesValid = false;
+              details.push(`✗ Declared signer for ${entry.actor.name} does not match the verified signing key`);
             } else {
               validSignedCount++;
               signedBy.add(entry.actor.id);
-              details.push(`✓ Valid signature from ${entry.actor.name}, bound to this document`);
+              details.push(`✓ Valid signature from ${entry.actor.name}, bound to this document and manifest`);
             }
           } else {
             details.push(`✓ Valid audit signature from ${entry.actor.name}`);
@@ -294,11 +303,15 @@ export class CryptoSigner {
       ['wrapKey', 'unwrapKey']
     );
 
+    // A5-007: AES-GCM wrapping REQUIRES a 96-bit IV. Passing the bare string
+    // 'AES-GCM' omits it and throws, so key-wrap never worked. Generate a
+    // dedicated wrap IV and carry it in the envelope for the unwrap side.
+    const wrapIv = crypto.getRandomValues(new Uint8Array(12));
     const wrappedKey = await crypto.subtle.wrapKey(
       'raw',
       aesKey,
       derivedKey,
-      'AES-GCM'
+      { name: 'AES-GCM', iv: wrapIv }
     );
 
     const tempPublicKeyJwk = await crypto.subtle.exportKey('jwk', tempKeyPair.publicKey);
@@ -309,6 +322,7 @@ export class CryptoSigner {
       ),
       wrappedKey: JSON.stringify({
         wrappedKey: this.arrayBufferToBase64(wrappedKey),
+        wrapIv: this.arrayBufferToBase64(wrapIv.buffer),
         tempPublicKey: tempPublicKeyJwk,
       }),
     };
@@ -319,7 +333,7 @@ export class CryptoSigner {
     wrappedKeyInfo: string,
     privateKey: CryptoKey
   ): Promise<unknown> {
-    const { wrappedKey, tempPublicKey } = JSON.parse(wrappedKeyInfo);
+    const { wrappedKey, wrapIv, tempPublicKey } = JSON.parse(wrappedKeyInfo);
 
     const tempPublicKeyCrypto = await crypto.subtle.importKey(
       'jwk',
@@ -337,11 +351,16 @@ export class CryptoSigner {
       ['wrapKey', 'unwrapKey']
     );
 
+    // A5-007: feed the same wrap IV used during wrapKey. Older envelopes that
+    // lack it cannot be unwrapped (they were never valid), so fail clearly.
+    if (!wrapIv) {
+      throw new Error('Encrypted key envelope is missing its wrap IV and cannot be decrypted.');
+    }
     const aesKey = await crypto.subtle.unwrapKey(
       'raw',
       this.base64ToArrayBuffer(wrappedKey),
       derivedKey,
-      'AES-GCM',
+      { name: 'AES-GCM', iv: new Uint8Array(this.base64ToArrayBuffer(wrapIv)) },
       { name: 'AES-GCM', length: 256 },
       true,
       ['decrypt']

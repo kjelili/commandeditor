@@ -57,4 +57,29 @@ await ok('A4-2: altering signature-field metadata is DETECTED', async () => {
   assert.equal((await A.verifyCertificate(tampered, finalBytes)).valid, false)
 })
 
+await ok('A5-002: legacy certificate WITHOUT an authenticated manifest is rejected', async () => {
+  const A = new CryptoSigner(); const idA = await A.generateIdentity('Alice', 'a@x')
+  const doc = await PDFDocument.create(); doc.addPage([300, 300])
+  const finalBytes = await doc.save()
+  const finalHash = await (A as any).hashBytes(finalBytes)
+  const e = await A.createAuditEntry('signed', idA, finalHash) // NO manifestHash
+  const cert = await A.createCertificate('c.pdf', finalBytes, [idA], [], [e])
+  assert.equal((await A.verifyCertificate(cert, finalBytes)).valid, false)
+})
+
+await ok('A5-002: flipping a signature-field "signed" flag is detected', async () => {
+  const { A, cert, finalBytes } = await makeSignedCert()
+  const tampered = clone(cert)
+  tampered.signatureFields[0].signed = false
+  assert.equal((await A.verifyCertificate(tampered, finalBytes)).valid, false)
+})
+
+await ok('A5-002: declared signer key not matching the verified key is rejected', async () => {
+  const { A, cert, finalBytes } = await makeSignedCert()
+  const other = new CryptoSigner(); const idOther = await other.generateIdentity('X', 'x@x')
+  const tampered = clone(cert)
+  tampered.signers[1].publicKeyJwk = idOther.publicKeyJwk // keep id, swap key
+  assert.equal((await A.verifyCertificate(tampered, finalBytes)).valid, false)
+})
+
 console.log(`\n${passed} passed`)
