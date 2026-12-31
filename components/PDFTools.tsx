@@ -3675,7 +3675,7 @@ export default function PDFTools({
               <label className="flex items-center gap-2"><input type="checkbox" checked={protectPerms.annotate} onChange={e => setProtectPerms(p => ({...p, annotate: e.target.checked}))} /> Annotations</label>
             </div>
           </div>
-          <p className="text-xs" style={{color:'var(--ink-muted)'}}>128-bit RC4 (PDF Standard) — opens everywhere. For defence-grade file encryption use the AES-256 Encrypt tool.</p>
+          <p className="text-xs" style={{color:'var(--ink-muted)'}}>AES-256 (PDF 2.0) — modern readers prompt on open. Processed entirely in your browser.</p>
           <button onClick={() => handleToolAction('protect')} className="btn-primary w-full"
                   aria-label="Protect PDF with password" style={{background:'#1d4ed8'}}>
             🔒 Protect PDF
