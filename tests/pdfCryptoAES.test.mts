@@ -53,5 +53,26 @@ ok(/\/V 2\b/.test(rc4Text) && /\/R 3\b/.test(rc4Text), 'scheme:rc4 still produce
 const rc4Open = await openWith(rc4Bytes, 'pw-strong')
 ok(rc4Open.text.includes('CLASSIFIED PAYLOAD'), 'RC4 legacy: still opens with pdf.js')
 
+// CE-004 regression: every stream /Length must equal the actual encrypted bytes
+// between `stream` and `endstream` (strict parsers like pypdf/MuPDF rely on it).
+{
+  const lenMatches = [...aesText.matchAll(/\/Length (\d+)[\s\S]*?stream\r?\n/g)]
+  // Parse each stream object and compare declared vs actual length.
+  let allConsistent = true
+  const re = /\/Length (\d+)\s*>>\s*stream\r?\n/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(aesText)) !== null) {
+    const declared = parseInt(m[1], 10)
+    const dataStart = m.index + m[0].length
+    const endIdx = aesText.indexOf('endstream', dataStart)
+    let actual = endIdx - dataStart
+    // trim the single EOL before endstream
+    if (aesText[dataStart + actual - 1] === '\n') actual--
+    if (aesText[dataStart + actual - 1] === '\r') actual--
+    if (actual !== declared) { allConsistent = false; break }
+  }
+  ok(allConsistent, 'AES-256: every stream /Length matches its encrypted byte count')
+}
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)
