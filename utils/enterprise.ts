@@ -64,6 +64,16 @@ export function setActivePolicy(id: string): void {
   window.dispatchEvent(new CustomEvent('commandeditor-policy-changed', { detail: id }))
 }
 
+// A6-004: the SINGLE authorization gate for tool access. Hiding disabled tools
+// from the grid is cosmetic — a tool could still be opened via a ?tool= deep
+// link, a voice command, a recipe, or a keyboard shortcut. Every path that
+// activates a tool MUST consult this function, so an enforced policy cannot be
+// bypassed by reaching a tool through a different entry point.
+export function isToolAllowed(toolId: string | null | undefined, policy: PolicyPreset = getActivePolicy()): boolean {
+  if (!toolId) return true
+  return !policy.disabledTools.includes(toolId)
+}
+
 // ─── TSP-READY SIGNING PACKAGE ─────────────────────────────────────────────
 // CommandEditor signatures are ECDSA P-256 over SHA-256 — cryptographically
 // sound, but not "qualified" under eIDAS because the key isn't held by a
@@ -125,14 +135,16 @@ export async function buildSigningPackage(
 export interface AuditReport {
   startedAt: string
   durationMs: number
-  requests: Array<{ url: string; bytes: number; kind: string; analytics?: boolean; sameOrigin?: boolean }>
-  totalBytesOut: number
+  requests: Array<{ url: string; bytes: number; queryBytes?: number; kind: string; analytics?: boolean; sameOrigin?: boolean }>
+  totalBytesOut: number           // sum of KNOWN outbound bytes (body + query)
+  unknownSizeRequests: number     // A6-003: requests carrying a body of unknown size (never counted as 0)
   analyticsPings: number
+  egressRequests: number           // count of requests that count as document egress
   verdict: 'CLEAN' | 'ACTIVITY'
 }
 
 let auditActive = false
-let auditLog: Array<{ url: string; bytes: number; kind: string; analytics?: boolean; sameOrigin?: boolean }> = []
+let auditLog: Array<{ url: string; bytes: number; queryBytes?: number; kind: string; analytics?: boolean; sameOrigin?: boolean }> = []
 
 // Known anonymous, cookieless analytics endpoints (Vercel Web/Speed Insights).
 // These carry event names/counts only — never document content — so they are
@@ -185,6 +197,28 @@ export function estimateBodyBytes(body: any): number {
   return -1
 }
 
+// A6-003: measure the data a URL carries in its QUERY STRING. Document
+// exfiltration can ride in query parameters of an otherwise same-origin or
+// analytics request (e.g. /api/log?doc=<base64>), which would otherwise be
+// excused. We count the decoded length of all parameter VALUES (not keys), so
+// trivial params like ?v=3 stay small while a smuggled document reads large.
+export function queryBytes(url: string): number {
+  try {
+    const base = typeof location !== 'undefined' ? location.href : 'https://x'
+    const u = new URL(String(url || ''), base)
+    let n = 0
+    u.searchParams.forEach((v) => { n += (() => { try { return new TextEncoder().encode(v).length } catch { return v.length } })() })
+    return n
+  } catch { return 0 }
+}
+
+// How much data a logged request carries (body + query). -1 (body present,
+// unknown size) is treated as "carries data".
+const QUERY_DATA_THRESHOLD = 256 // bytes of query-value data that look like a payload, not params
+function carriesData(r: { bytes: number; queryBytes?: number }): boolean {
+  return r.bytes !== 0 || (r.queryBytes || 0) >= QUERY_DATA_THRESHOLD
+}
+
 export function startNetworkAudit(): void {
   if (auditActive) return
   auditActive = true
@@ -207,7 +241,7 @@ export function startNetworkAudit(): void {
     // A4-3/A5-003: record EVERY request (any method, URL/Request form, body or
     // not); the verdict distinguishes same-origin asset loads and analytics from
     // cross-origin or data-bearing egress.
-    auditLog.push({ url, bytes, kind: `fetch:${method}`, analytics: isAnalyticsUrl(url), sameOrigin: isSameOrigin(url) })
+    auditLog.push({ url, bytes, queryBytes: queryBytes(url), kind: `fetch:${method}`, analytics: isAnalyticsUrl(url), sameOrigin: isSameOrigin(url) })
     return origFetch(input, init)
   }
   restoreFns.push(() => { w.fetch = origFetch })
@@ -219,7 +253,7 @@ export function startNetworkAudit(): void {
       const meta = (this as any).__ceAudit
       const bytes = estimateBodyBytes(body)
       if (meta) {
-        auditLog.push({ url: meta.url, bytes, kind: `xhr:${meta.method || 'GET'}`, analytics: isAnalyticsUrl(meta.url), sameOrigin: isSameOrigin(meta.url) })
+        auditLog.push({ url: meta.url, bytes, queryBytes: queryBytes(meta.url), kind: `xhr:${meta.method || 'GET'}`, analytics: isAnalyticsUrl(meta.url), sameOrigin: isSameOrigin(meta.url) })
       }
       return super.send(body)
     }
@@ -229,7 +263,7 @@ export function startNetworkAudit(): void {
   const origBeacon = navigator.sendBeacon?.bind(navigator)
   if (origBeacon) {
     navigator.sendBeacon = (url: string, data?: any) => {
-      auditLog.push({ url, bytes: estimateBodyBytes(data), kind: 'beacon', analytics: isAnalyticsUrl(url), sameOrigin: isSameOrigin(url) })
+      auditLog.push({ url, bytes: estimateBodyBytes(data), queryBytes: queryBytes(url), kind: 'beacon', analytics: isAnalyticsUrl(url), sameOrigin: isSameOrigin(url) })
       return origBeacon(url, data)
     }
     restoreFns.push(() => { navigator.sendBeacon = origBeacon })
@@ -288,23 +322,33 @@ export function stopNetworkAudit(startedAt: string): AuditReport {
   restoreFns.forEach((fn) => { try { fn() } catch {} })
   restoreFns = []
   auditActive = false
-  // A4-3: document egress = requests to OTHER origins that are not anonymous
-  // analytics. Same-origin asset loads and analytics pings are shown for
-  // transparency but do not, by themselves, indicate document data leaving.
-  // A5-003: egress = any non-analytics request that is either cross-origin OR
-  // carries a body (bytes !== 0, including -1 'present but unknown'). A same-origin
-  // GET for an asset (bytes === 0) does not count; a same-origin POST with data does.
-  const docEgress = auditLog.filter((r) => !r.analytics && (!r.sameOrigin || r.bytes !== 0))
-  const analyticsPings = auditLog.filter((r) => r.analytics).length
-  const totalBytesOut = docEgress.reduce((a, r) => a + Math.max(0, r.bytes), 0)
+  // Document egress = any request that is NOT excused. A request is excused only
+  // when it carries no payload AND is either a same-origin asset load or a genuine
+  // anonymous analytics ping. A6-003 closes three gaps:
+  //   • data smuggled in the query string (even same-origin) now counts (carriesData)
+  //   • an "analytics" endpoint that receives a body/payload is NOT excused
+  //   • a body of unknown size (-1) is reported honestly, never as 0 bytes
+  const isExcused = (r: typeof auditLog[number]) => {
+    if (carriesData(r)) return false                 // anything carrying a payload is scrutinised
+    return !!r.analytics || !!r.sameOrigin           // payload-free asset load / analytics ping
+  }
+  const docEgress = auditLog.filter((r) => !isExcused(r))
+  // Only genuine payload-free analytics pings are counted as such.
+  const analyticsPings = auditLog.filter((r) => r.analytics && !carriesData(r)).length
+  const totalBytesOut = docEgress.reduce(
+    (a, r) => a + Math.max(0, r.bytes) + Math.max(0, r.queryBytes || 0), 0)
+  const unknownSizeRequests = docEgress.filter((r) => r.bytes === -1).length
   return {
     startedAt,
     durationMs: Date.now() - new Date(startedAt).getTime(),
     requests: [...auditLog],
     totalBytesOut,
+    unknownSizeRequests,
     analyticsPings,
-    // CLEAN = no DOCUMENT data left the device. Anonymous analytics pings (no
-    // file content) are listed for transparency but do not fail the verdict.
+    egressRequests: docEgress.length,
+    // CLEAN = no DOCUMENT data left the device. Payload-free same-origin asset
+    // loads and anonymous analytics pings are listed for transparency but do not
+    // fail the verdict.
     verdict: docEgress.length === 0 ? 'CLEAN' : 'ACTIVITY',
   }
 }

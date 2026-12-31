@@ -17,12 +17,14 @@ export default function CallbackPage() {
       const params = new URLSearchParams(window.location.hash.substring(1))
       const accessToken = params.get('access_token')
       const expiresIn = params.get('expires_in')
+      const state = params.get('state') // A6-005: relay state so the opener can validate it
       if (accessToken && window.opener) {
         window.opener.postMessage({
           type: 'oauth_callback',
           provider: 'dropbox',
           access_token: accessToken,
           expires_in: parseInt(expiresIn || '3600', 10),
+          state,
         }, window.location.origin)
       }
     } finally {
