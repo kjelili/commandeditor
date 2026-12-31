@@ -250,7 +250,10 @@ function encryptObjectBody(body: Uint8Array, key: Uint8Array): Uint8Array {
       }
       pushStr(')')
       i = j
-    } else if (c === '<' && s[i + 1] !== '<') {
+    } else if (c === '<' && s[i + 1] === '<') {
+      // dictionary open — emit both angle brackets, never treat as a hex string
+      pushStr('<<'); i += 2
+    } else if (c === '<') {
       const end = s.indexOf('>', i + 1)
       if (end < 0) { pushStr(c); i++; continue }
       const hex = s.slice(i + 1, end).replace(/\s+/g, '')
@@ -321,7 +324,9 @@ async function encryptObjectBodyAES(body: Uint8Array, fileKey: Uint8Array): Prom
       }
       pushStr(')')
       i = j
-    } else if (c === '<' && s[i + 1] !== '<') {
+    } else if (c === '<' && s[i + 1] === '<') {
+      pushStr('<<'); i += 2
+    } else if (c === '<') {
       const end = s.indexOf('>', i + 1)
       if (end < 0) { pushStr(c); i++; continue }
       const hex = s.slice(i + 1, end).replace(/\s+/g, '')
@@ -338,9 +343,25 @@ async function encryptObjectBodyAES(body: Uint8Array, fileKey: Uint8Array): Prom
   }
 
   if (streamStart >= 0) {
-    pushStr(s.slice(scanEnd, streamStart))
-    pushBytes(await aesEncryptValue(fileKey, body.slice(streamStart, streamEnd)))
-    pushStr(s.slice(streamEnd))
+    // AES-CBC prepends a 16-byte IV and pads to the block size, so the encrypted
+    // stream is LONGER than the plaintext. The PDF stream dictionary's /Length
+    // must be rewritten to the encrypted byte count, or strict parsers
+    // (pypdf, MuPDF) reject the file. (RC4 is length-preserving, so its path
+    // does not need this.)
+    const encStream = await aesEncryptValue(fileKey, body.slice(streamStart, streamEnd))
+    // `out` currently holds only the object's dictionary (strings encrypted).
+    let dict = ''
+    for (const b of out) dict += String.fromCharCode(b)
+    // Fix the stream's /Length (the first /Length before the `stream` keyword).
+    dict = dict.replace(/\/Length\s+\d+/, `/Length ${encStream.length}`)
+    const res: number[] = []
+    for (let k = 0; k < dict.length; k++) res.push(dict.charCodeAt(k) & 0xff)
+    const kw = s.slice(scanEnd, streamStart) // "stream" + EOL
+    for (let k = 0; k < kw.length; k++) res.push(kw.charCodeAt(k) & 0xff)
+    for (const b of encStream) res.push(b)
+    const tail = s.slice(streamEnd) // EOL + endstream + endobj
+    for (let k = 0; k < tail.length; k++) res.push(tail.charCodeAt(k) & 0xff)
+    return new Uint8Array(res)
   } else {
     pushStr(s.slice(scanEnd))
   }
