@@ -9,8 +9,9 @@ export function generateStaticParams() {
   return SEO_TOOLS.map(t => ({ slug: t.id }))
 }
 
-export function generateMetadata({ params }: { params: { slug: string } }): Metadata {
-  const tool = getSeoTool(params.slug)
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params
+  const tool = getSeoTool(slug)
   if (!tool) return {}
   const title = `${tool.title} online — free, no upload, no sign-up | CommandEditor`
   const description = `${tool.blurb} 100% private: processed in your browser, files never leave your device. Free forever.`
@@ -23,8 +24,9 @@ export function generateMetadata({ params }: { params: { slug: string } }): Meta
   }
 }
 
-export default function ToolLandingPage({ params }: { params: { slug: string } }) {
-  const tool = getSeoTool(params.slug)
+export default async function ToolLandingPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params
+  const tool = getSeoTool(slug)
   if (!tool) notFound()
 
   const howToJsonLd = {

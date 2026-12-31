@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/run-tests.mjs"
@@ -25,19 +25,19 @@
     "jsqr": "^1.4.0",
     "jszip": "^3.10.1",
     "mammoth": "^1.11.0",
-    "next": "^14.2.0",
+    "next": "^16.5.3",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^4.0.379",
-    "react": "^18.3.0",
+    "react": "^19.0.0",
     "react-colorful": "^5.6.1",
-    "react-dom": "^18.3.0",
+    "react-dom": "^19.0.0",
     "trystero": "^0.27.1",
     "@vercel/analytics": "^1.4.1"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
-    "@types/react": "^18.2.0",
-    "@types/react-dom": "^18.2.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
     "autoprefixer": "^10.4.0",
     "postcss": "^8.4.0",
     "tailwindcss": "^3.4.19",
