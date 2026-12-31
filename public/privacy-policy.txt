@@ -1,5 +1,5 @@
 CommandEditor — Privacy Policy
-Last updated: 16 August 2026
+Last updated: 31 December 2026
 
 CommandEditor is a browser-based document toolkit built around a simple
 principle: your files stay on your device. This policy explains what that
@@ -13,12 +13,18 @@ means in practice and the few places where data does leave your browser.
    there is no such server component for document processing.
 
 2. WHAT WE STORE ON YOUR DEVICE
-   To make the app usable, CommandEditor saves small amounts of data in your
-   browser's local storage — never on our servers. This can include your
-   dark-mode preference, the names and sizes of recently opened files (for the
-   "recent files" list), fingerprint records you create, and similar settings.
-   This data lives only in your browser and is removed if you clear your
-   browser storage.
+   To make the app usable, CommandEditor saves data in your browser's local
+   storage and IndexedDB — never on our servers. Preferences (such as your
+   dark-mode choice and the names of recently opened files) are small. Some
+   features also keep document-derived content on your device:
+     - Version Time-Travel saves snapshots of files you have processed;
+     - the on-device AI assistant builds a local index of extracted document text;
+     - annotations, the chain-of-custody log, document fingerprint records and
+       notarization proofs are stored per document.
+   All of this lives only in your browser. On a shared computer you should clear
+   it when you finish: use "Clear ALL document data from this browser" in the
+   Version Time-Travel panel, or clear your browser's site data. The history is a
+   convenience — if you prefer nothing to persist, clear it after each session.
 
 3. OPTIONAL CLOUD CONNECTORS
    If you choose to connect Google Drive, Dropbox or OneDrive, authentication
@@ -33,7 +39,17 @@ means in practice and the few places where data does leave your browser.
    downloaded to your browser; the content of your documents is analysed
    locally and is not sent to Hugging Face, CommandEditor, or any other party.
 
-5. HOSTING AND SERVER LOGS
+5. SPEECH FEATURES
+   CommandEditor uses your browser's built-in speech engine for two features.
+   "Listen to PDF" (read-aloud) defaults to on-device voices, and an
+   on-device-only mode prevents playback through cloud voices. Voice commands
+   use the browser's speech-recognition engine, which in some browsers sends the
+   captured audio to the browser maker's servers for transcription. CommandEditor
+   does not upload your document content for either feature, but if you require
+   strictly on-device operation, avoid the voice-command microphone and any
+   voice labelled "cloud".
+
+6. HOSTING AND SERVER LOGS
    The CommandEditor website is served as static files by our hosting
    provider. Like virtually all web hosts, it may automatically record
    standard technical request information (such as IP address, browser type
@@ -41,7 +57,7 @@ means in practice and the few places where data does leave your browser.
    identify you and are not linked to your documents, which never reach the
    server.
 
-6. NO SALE OF DATA, NO ADVERTISING
+7. NO SALE OF DATA, NO ADVERTISING
    CommandEditor uses privacy-friendly, cookieless, aggregate web analytics
    (Vercel Web Analytics) to count anonymous page views and app installs. These
    carry no file content and no personal data, set no cookies, and are never used
@@ -49,15 +65,15 @@ means in practice and the few places where data does leave your browser.
    processing. CommandEditor does not sell, rent or trade personal information,
    and does not run third-party advertising.
 
-7. CHILDREN
+8. CHILDREN
    CommandEditor is a general-purpose tool and is not directed at children
    under 13. We do not knowingly collect personal information from children.
 
-8. CHANGES
+9. CHANGES
    We may update this policy as the product evolves. Material changes will be
    reflected by the "Last updated" date above.
 
-9. CONTACT
+10. CONTACT
    Questions about this policy can be sent to us at hello@commandeditor.com.
 
 This document is provided for transparency and does not constitute legal
