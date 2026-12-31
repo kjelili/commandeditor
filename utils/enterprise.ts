@@ -125,14 +125,14 @@ export async function buildSigningPackage(
 export interface AuditReport {
   startedAt: string
   durationMs: number
-  requests: Array<{ url: string; bytes: number; kind: string; analytics?: boolean }>
+  requests: Array<{ url: string; bytes: number; kind: string; analytics?: boolean; sameOrigin?: boolean }>
   totalBytesOut: number
   analyticsPings: number
   verdict: 'CLEAN' | 'ACTIVITY'
 }
 
 let auditActive = false
-let auditLog: Array<{ url: string; bytes: number; kind: string; analytics?: boolean }> = []
+let auditLog: Array<{ url: string; bytes: number; kind: string; analytics?: boolean; sameOrigin?: boolean }> = []
 
 // Known anonymous, cookieless analytics endpoints (Vercel Web/Speed Insights).
 // These carry event names/counts only — never document content — so they are
@@ -152,6 +152,18 @@ export function isAnalyticsUrl(url: string, pageOrigin?: string): boolean {
   const vercelHost = host === 'vercel-insights.com' || host.endsWith('.vercel-insights.com') || host === 'vitals.vercel-insights.com'
   const vercelPath = /^\/_vercel\/(insights|speed-insights)\b/.test(path)
   return vercelHost || vercelPath
+}
+
+// True when the request targets the page's own origin (the app loading its own
+// assets) — such traffic is not document egress and is excluded from the verdict.
+export function isSameOrigin(url: string, pageOrigin?: string): boolean {
+  try {
+    const base = pageOrigin || (typeof location !== 'undefined' ? location.origin : 'https://x')
+    const u = new URL(String(url || ''), base)
+    if (u.protocol === 'blob:' || u.protocol === 'data:') return true
+    const originHost = (pageOrigin || (typeof location !== 'undefined' ? location.origin : '')).replace(/^https?:\/\//, '')
+    return u.host === originHost
+  } catch { return true } // relative URL → same-origin
 }
 let restoreFns: Array<() => void> = []
 
@@ -184,11 +196,11 @@ export function startNetworkAudit(): void {
     const url = typeof input === 'string' ? input : input?.url || ''
     const bytes = estimateBodyBytes(init?.body)
     const method = (init?.method || (typeof input === 'object' ? input?.method : '') || 'GET').toUpperCase()
-    // CE-002: a GET/HEAD that carries a query string can exfiltrate data via
-    // URL parameters, so record those too — not only requests with a body.
-    if (bytes > 0 || method === 'POST' || method === 'PUT' || /[?]/.test(url)) {
-      auditLog.push({ url, bytes, kind: 'fetch', analytics: isAnalyticsUrl(url) })
-    }
+    // A4-3: record EVERY request (any method, with or without a body/query). A
+    // bare GET or a PATCH/DELETE can still carry data in the path or body, so
+    // nothing is filtered out here; the verdict later distinguishes same-origin
+    // asset loads and analytics from cross-origin document egress.
+    auditLog.push({ url, bytes, kind: `fetch:${method}`, analytics: isAnalyticsUrl(url), sameOrigin: isSameOrigin(url) })
     return origFetch(input, init)
   }
   restoreFns.push(() => { w.fetch = origFetch })
@@ -199,8 +211,8 @@ export function startNetworkAudit(): void {
     send(body?: any) {
       const meta = (this as any).__ceAudit
       const bytes = estimateBodyBytes(body)
-      if (meta && (bytes > 0 || meta.method === 'POST' || meta.method === 'PUT' || /[?]/.test(String(meta.url || '')))) {
-        auditLog.push({ url: meta.url, bytes, kind: 'xhr', analytics: isAnalyticsUrl(meta.url) })
+      if (meta) {
+        auditLog.push({ url: meta.url, bytes, kind: `xhr:${meta.method || 'GET'}`, analytics: isAnalyticsUrl(meta.url), sameOrigin: isSameOrigin(meta.url) })
       }
       return super.send(body)
     }
@@ -210,7 +222,7 @@ export function startNetworkAudit(): void {
   const origBeacon = navigator.sendBeacon?.bind(navigator)
   if (origBeacon) {
     navigator.sendBeacon = (url: string, data?: any) => {
-      auditLog.push({ url, bytes: estimateBodyBytes(data), kind: 'beacon', analytics: isAnalyticsUrl(url) })
+      auditLog.push({ url, bytes: estimateBodyBytes(data), kind: 'beacon', analytics: isAnalyticsUrl(url), sameOrigin: isSameOrigin(url) })
       return origBeacon(url, data)
     }
     restoreFns.push(() => { navigator.sendBeacon = origBeacon })
@@ -220,7 +232,7 @@ export function startNetworkAudit(): void {
   w.WebSocket = class extends OrigWS {
     constructor(url: string, protocols?: any) {
       super(url, protocols)
-      auditLog.push({ url, bytes: 0, kind: 'websocket', analytics: isAnalyticsUrl(url) })
+      auditLog.push({ url, bytes: 0, kind: 'websocket', analytics: isAnalyticsUrl(url), sameOrigin: isSameOrigin(url) })
     }
   }
   restoreFns.push(() => { w.WebSocket = OrigWS })
@@ -232,7 +244,7 @@ export function startNetworkAudit(): void {
     const origSend = OrigWS.prototype.send
     OrigWS.prototype.send = function (this: WebSocket, data: any) {
       try {
-        auditLog.push({ url: this.url || 'websocket', bytes: estimateBodyBytes(data), kind: 'websocket-send', analytics: isAnalyticsUrl(this.url || '') })
+        auditLog.push({ url: this.url || 'websocket', bytes: estimateBodyBytes(data), kind: 'websocket-send', analytics: isAnalyticsUrl(this.url || ''), sameOrigin: isSameOrigin(this.url || '') })
       } catch { /* never break the send */ }
       return origSend.call(this, data)
     }
@@ -258,7 +270,7 @@ export function startNetworkAudit(): void {
     w.EventSource = class extends OrigES {
       constructor(url: string, cfg?: any) {
         super(url, cfg)
-        auditLog.push({ url, bytes: 0, kind: 'eventsource', analytics: isAnalyticsUrl(url) })
+        auditLog.push({ url, bytes: 0, kind: 'eventsource', analytics: isAnalyticsUrl(url), sameOrigin: isSameOrigin(url) })
       }
     }
     restoreFns.push(() => { w.EventSource = OrigES })
@@ -269,8 +281,11 @@ export function stopNetworkAudit(startedAt: string): AuditReport {
   restoreFns.forEach((fn) => { try { fn() } catch {} })
   restoreFns = []
   auditActive = false
-  const docEgress = auditLog.filter((r) => !r.analytics)
-  const analyticsPings = auditLog.length - docEgress.length
+  // A4-3: document egress = requests to OTHER origins that are not anonymous
+  // analytics. Same-origin asset loads and analytics pings are shown for
+  // transparency but do not, by themselves, indicate document data leaving.
+  const docEgress = auditLog.filter((r) => !r.analytics && !r.sameOrigin)
+  const analyticsPings = auditLog.filter((r) => r.analytics).length
   const totalBytesOut = docEgress.reduce((a, r) => a + Math.max(0, r.bytes), 0)
   return {
     startedAt,

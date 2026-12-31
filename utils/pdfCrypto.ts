@@ -197,6 +197,16 @@ function dissect(bytes: Uint8Array): { header: string; objects: PdfObject[]; tra
   return { header, objects, trailer: trailerDict }
 }
 
+/** Locate the real `stream` keyword, which in a PDF stream object always
+ *  follows the dictionary's closing `>>`. Matching only `>> ... stream<eol>`
+ *  prevents a literal/metadata string that merely CONTAINS the word "stream"
+ *  from being mistaken for the stream keyword (which would end the dict scan
+ *  early and leave the rest of the object unencrypted). Returns -1 if none. */
+function findStreamKeyword(s: string): number {
+  const m = /(>>)([ \t\r\n]*)stream(\r\n|\r|\n)/.exec(s)
+  return m ? (m.index + m[1].length + m[2].length) : -1
+}
+
 /** Encrypt every literal string, hex string, and stream inside one object
  *  body. Byte-level scan: parens nesting + escapes handled for literals;
  *  `<<`/`>>` excluded from hex detection. Stream bytes encrypted wholesale. */
@@ -208,7 +218,7 @@ function encryptObjectBody(body: Uint8Array, key: Uint8Array): Uint8Array {
 
   // locate stream region first so we never tokenize inside it
   let streamStart = -1, streamEnd = -1, streamKwStart = -1, endstreamEnd = -1
-  const stmIdx = s.indexOf('stream')
+  const stmIdx = findStreamKeyword(s)
   if (stmIdx >= 0) {
     streamKwStart = stmIdx
     let dataStart = stmIdx + 6
@@ -286,7 +296,7 @@ async function encryptObjectBodyAES(body: Uint8Array, fileKey: Uint8Array): Prom
   const pushBytes = (b: Uint8Array) => { for (let i = 0; i < b.length; i++) out.push(b[i]) }
 
   let streamStart = -1, streamEnd = -1, streamKwStart = -1
-  const stmIdx = s.indexOf('stream')
+  const stmIdx = findStreamKeyword(s)
   if (stmIdx >= 0) {
     streamKwStart = stmIdx
     let dataStart = stmIdx + 6

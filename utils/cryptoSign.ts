@@ -123,6 +123,30 @@ export class CryptoSigner {
     };
   }
 
+  // ── Canonical manifest (A4-2) ──────────────────────────────────────────────
+  // A stable, deterministic serialization of everything the certificate asserts,
+  // so a signature over it detects removal of a signer, alteration of the signer
+  // list/identities, or tampering with signature-field metadata.
+  private canonical(obj: unknown): string {
+    if (obj === null || typeof obj !== 'object') return JSON.stringify(obj)
+    if (Array.isArray(obj)) return '[' + obj.map((x) => this.canonical(x)).join(',') + ']'
+    const o = obj as Record<string, unknown>
+    return '{' + Object.keys(o).sort().map((k) => JSON.stringify(k) + ':' + this.canonical(o[k])).join(',') + '}'
+  }
+
+  async computeManifestHash(
+    documentHash: string,
+    signers: SignerIdentity[],
+    fields: SignatureField[]
+  ): Promise<string> {
+    const manifest = {
+      documentHash,
+      signers: (signers || []).map((s) => ({ id: s.id, name: s.name, email: s.email, publicKeyJwk: s.publicKeyJwk })),
+      fields: (fields || []).map((f) => ({ id: f.id, signerId: f.signerId, pageIndex: f.pageIndex, x: f.x, y: f.y, width: f.width, height: f.height })),
+    }
+    return this.hashString(this.canonical(manifest))
+  }
+
   async verifyCertificate(cert: SigningCertificate, pdfBytes: Uint8Array): Promise<{
     valid: boolean;
     hashMatch: boolean;
@@ -132,6 +156,12 @@ export class CryptoSigner {
     const details: string[] = [];
     const currentHash = await this.hashBytes(pdfBytes);
     const hashMatch = currentHash === cert.documentHash;
+
+    // A4-2: recompute the canonical manifest from the certificate as presented.
+    // Each signed entry embeds (and signs) the manifest hash it was created with;
+    // if the signer list, identities, public keys or field metadata were altered
+    // — or a signer was removed — the recomputed hash no longer matches.
+    const expectedManifest = await this.computeManifestHash(cert.documentHash, cert.signers, cert.signatureFields);
 
     if (hashMatch) {
       details.push('✓ Document hash matches certificate');
@@ -169,14 +199,16 @@ export class CryptoSigner {
           details.push(`✗ Invalid audit signature from ${entry.actor.name}`);
         } else {
           if (entry.action === 'signed') {
-            // CE-001: bind the signature to THIS document. A signature is made
-            // over the audit entry (which embeds documentHash); we additionally
-            // require that hash to equal the certificate's document hash, so a
-            // valid signature produced for a different document cannot be
-            // replayed into this certificate.
+            // CE-001: bind the signature to THIS document.
+            const manifestOk = (entry.details as any)?.manifestHash === undefined
+              || (entry.details as any).manifestHash === expectedManifest;
             if (entry.documentHash !== cert.documentHash) {
               signaturesValid = false;
               details.push(`✗ Signature from ${entry.actor.name} is for a different document`);
+            } else if (!manifestOk) {
+              // A4-2: the signer list / fields were altered or a signer removed.
+              signaturesValid = false;
+              details.push(`✗ Certificate manifest altered — signature from ${entry.actor.name} no longer covers the current signer list / fields`);
             } else {
               validSignedCount++;
               signedBy.add(entry.actor.id);

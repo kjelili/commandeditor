@@ -74,5 +74,20 @@ ok(rc4Open.text.includes('CLASSIFIED PAYLOAD'), 'RC4 legacy: still opens with pd
   ok(allConsistent, 'AES-256: every stream /Length matches its encrypted byte count')
 }
 
+// A4-1 regression: metadata strings containing the word "stream" must still be
+// encrypted (the scanner must not mistake them for the stream keyword).
+{
+  const d2 = await PDFDocument.create()
+  d2.setTitle('live stream recording >> secret note')
+  d2.addPage([300, 300])
+  const b2 = await d2.save({ useObjectStreams: false })
+  const enc2 = new Uint8Array(await (await protectPDF(new File([b2 as unknown as BlobPart], 's.pdf'), 'pw')).arrayBuffer())
+  const txt2 = new TextDecoder('latin1').decode(enc2)
+  ok(!txt2.includes('live stream recording'), 'A4-1: "stream" in metadata is NOT left in plaintext')
+  const d3 = await (pdfjs as any).getDocument({ data: enc2.slice(), password: 'pw' }).promise
+  ok(d3.numPages === 1, 'A4-1: still opens in pdf.js after the fix')
+  await d3.destroy()
+}
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)
