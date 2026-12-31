@@ -75,9 +75,14 @@ export default function VersionTravelTool({ file, current, onRestore, showStatus
     if (typeof window !== 'undefined' &&
         !window.confirm('Permanently delete ALL document data stored in this browser — version history, the on-device AI index, recent-file names, annotations and the custody chain? This cannot be undone. (UI preferences and cloud sign-ins are kept.)')) return
     const vh = await import('@/utils/versionHistory')
-    await vh.clearAllDocumentData()
+    const result = await vh.clearAllDocumentData()
     refresh()
-    showStatus('🗑 All on-device document data cleared from this browser')
+    if (result.ok) {
+      showStatus('🗑 All on-device document data cleared from this browser')
+    } else {
+      // CE-006: never claim success when a deletion was blocked or failed.
+      showStatus(`⚠ Some data could NOT be cleared (${result.failures.join(', ')}). Close other CommandEditor tabs and try again.`, 9000)
+    }
   }
 
   return (

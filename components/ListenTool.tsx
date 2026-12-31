@@ -63,9 +63,18 @@ export default function ListenTool({ file, onClose, showStatus }: Props) {
 
   const speakChapter = (idx: number, chs: SpeechChapter[]) => {
     if (idx >= chs.length) { setPlaying(false); showStatus('✓ Finished reading'); return }
+    const voice = voices.find((v) => v.voiceURI === voiceURI)
+    // CE-005: enforce local-only at PLAYBACK time, not just in the menu. In
+    // local-only mode, refuse to speak unless the resolved voice is an
+    // on-device (localService) voice — never fall back to a cloud voice, which
+    // would send the document text to the browser maker's servers.
+    if (localOnly && !(voice && voice.localService)) {
+      setPlaying(false)
+      showStatus('On-device voices only is on, but no local voice is available for playback. Install/select an on-device voice or turn off local-only mode.', 9000)
+      return
+    }
     setChapterIdx(idx); idxRef.current = idx
     const u = new SpeechSynthesisUtterance(chs[idx].text)
-    const voice = voices.find((v) => v.voiceURI === voiceURI)
     if (voice) u.voice = voice
     u.rate = rate
     u.onend = () => { if (idxRef.current === idx) speakChapter(idx + 1, chs) }
