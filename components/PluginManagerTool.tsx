@@ -74,22 +74,12 @@ export default function PluginManagerTool({ onClose, showStatus }: Props) {
   const marketplace: any[] = (require('@/lib/plugin-marketplace') as any).MARKETPLACE_PLUGINS || []
 
   const installFromUrl = async () => {
-    const url = pluginUrl.trim()
-    if (!url) return
-    if (!/^https:\/\//i.test(url)) { showStatus('Blocked: plugin URLs must use https'); return }
-    if (!window.confirm(`\u26a0 Security warning\n\nInstalling a plugin fetches and RUNS third-party code with full access to this page and any documents you open here.\n\nRun code from:\n${url}\n\nProceed only if you completely trust this source.`)) return
-    try {
-      const res = await fetch(url)
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const code = await res.text()
-      const mod = { exports: {} as any }
-      new Function('module', 'exports', code)(mod, mod.exports)
-      await sdkRef.current.register(mod.exports.default || mod.exports)
-      // Remember URL so team configs can reinstall it
-      const urls = JSON.parse(localStorage.getItem('ce-plugin-urls') || '[]')
-      if (!urls.includes(url)) localStorage.setItem('ce-plugin-urls', JSON.stringify([...urls, url]))
-      rerender(); showStatus('✓ Plugin installed from URL')
-    } catch (e: any) { showStatus('Install failed: ' + e.message) }
+    // Remote/third-party plugins are disabled. Fetching and running arbitrary
+    // JavaScript in the page (previously via new Function) gives that code full
+    // access to your documents and is a supply-chain risk, so it is no longer
+    // permitted. Only built-in, vetted plugins can be used. Re-enabling remote
+    // plugins requires an isolated (sandboxed-iframe, message-passing) runtime.
+    showStatus('Remote plugins are disabled for security: third-party code is never run in the page. Use the built-in plugins below.', 8000)
   }
 
   const exportConfig = () => {
@@ -114,22 +104,14 @@ export default function PluginManagerTool({ onClose, showStatus }: Props) {
         const entry = marketplace.find((m: any) => m.id === id)
         if (entry && !plugins.some((p: any) => p.id === id)) await sdkRef.current.register(entry.module)
       }
-      // URL plugins — https only, and require explicit consent, since a shared
-      // config must never silently fetch and run third-party code in the page.
-      const urlList = (cfg.urls || []).filter((u: string) => /^https:\/\//i.test(u))
-      if (urlList.length > 0) {
-        const consent = window.confirm(`\u26a0 Security warning\n\nThis config wants to fetch and RUN ${urlList.length} third-party plugin(s):\n\n${urlList.join('\n')}\n\nPlugins run with full access to this page and your open documents. Proceed only if you trust every URL above.`)
-        if (consent) {
-          for (const url of urlList) {
-            const res = await fetch(url); const code = await res.text()
-            const mod = { exports: {} as any }
-            new Function('module', 'exports', code)(mod, mod.exports)
-            await sdkRef.current.register(mod.exports.default || mod.exports)
-          }
-          localStorage.setItem('ce-plugin-urls', JSON.stringify(urlList))
-        }
-      }
-      rerender(); showStatus('✓ Team plugin config applied')
+      // Remote URL plugins in a shared config are ignored: a config file must
+      // never cause third-party code to run in the page. Only vetted bundled
+      // plugins (referenced by id) are applied.
+      const skipped = (cfg.urls || []).filter((u: string) => /^https:\/\//i.test(u)).length
+      rerender()
+      showStatus(skipped > 0
+        ? `✓ Applied bundled plugins. Skipped ${skipped} remote plugin(s) — running third-party code from a config is not permitted.`
+        : '✓ Team plugin config applied')
     } catch (err: any) { showStatus('Import failed: ' + err.message) }
     e.target.value = ''
   }
@@ -226,16 +208,9 @@ export default function PluginManagerTool({ onClose, showStatus }: Props) {
               </div>
             )
           })}
-          {/* Install by URL — third parties host a plugin .js anywhere */}
-          <div className="flex gap-2 pt-1">
-            <input value={pluginUrl} onChange={e => setPluginUrl(e.target.value)} placeholder="https://example.com/my-plugin.js"
-                   className="flex-1 text-xs px-3 py-2 rounded-lg outline-none"
-                   style={{ background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--ink)' }} />
-            <button onClick={installFromUrl} className="text-xs px-3 py-2 rounded-lg font-medium"
-                    style={{ background: 'var(--accent)', color: 'white' }}>Install URL</button>
-          </div>
-          <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-            URL plugins execute with page privileges — only install code you trust (read the source first).
+          {/* Remote/URL plugins are disabled: third-party code is never executed in the page. */}
+          <p className="text-xs px-3 py-2 rounded-lg" style={{ background: 'rgba(37,99,235,0.06)', border: '1px solid rgba(37,99,235,0.2)', color: 'var(--ink-muted)' }}>
+            🔒 For your security, CommandEditor only runs built-in, vetted plugins. Installing plugins from a URL is disabled, because running third-party code in the page would give it access to your documents.
           </p>
           {/* Shared config: export/import the installed set for team rollouts */}
           <div className="flex gap-2 pt-1">
