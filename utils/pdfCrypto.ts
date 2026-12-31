@@ -20,6 +20,8 @@ const PADDING = new Uint8Array([
 
 // ─── MD5 (RFC 1321) ─────────────────────────────────────────────────────────
 // Constants computed from the spec definition: K[i] = floor(2^32·|sin(i+1)|)
+import { computeV5Keys, aesEncryptValue, type V5Keys } from './pdfCryptoAES'
+
 const MD5_K: number[] = Array.from({ length: 64 }, (_, i) =>
   Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) >>> 0)
 const MD5_S = [
@@ -274,6 +276,86 @@ function encryptObjectBody(body: Uint8Array, key: Uint8Array): Uint8Array {
   return new Uint8Array(out)
 }
 
+async function encryptObjectBodyAES(body: Uint8Array, fileKey: Uint8Array): Promise<Uint8Array> {
+  const s = toLatin1(body)
+  const out: number[] = []
+  const pushStr = (str: string) => { for (let i = 0; i < str.length; i++) out.push(str.charCodeAt(i) & 0xff) }
+  const pushBytes = (b: Uint8Array) => { for (let i = 0; i < b.length; i++) out.push(b[i]) }
+
+  let streamStart = -1, streamEnd = -1, streamKwStart = -1
+  const stmIdx = s.indexOf('stream')
+  if (stmIdx >= 0) {
+    streamKwStart = stmIdx
+    let dataStart = stmIdx + 6
+    if (s[dataStart] === '\r' && s[dataStart + 1] === '\n') dataStart += 2
+    else if (s[dataStart] === '\n' || s[dataStart] === '\r') dataStart += 1
+    const esIdx = s.lastIndexOf('endstream')
+    if (esIdx > dataStart) {
+      streamStart = dataStart
+      streamEnd = esIdx
+      if (s[streamEnd - 1] === '\n') streamEnd--
+      if (s[streamEnd - 1] === '\r') streamEnd--
+    }
+  }
+
+  const scanEnd = streamKwStart >= 0 ? streamKwStart : s.length
+  let i = 0
+  while (i < scanEnd) {
+    const c = s[i]
+    if (c === '(') {
+      let depth = 1, j = i + 1
+      while (j < s.length && depth > 0) {
+        const ch = s[j]
+        if (ch === '\\') { j += 2; continue }
+        if (ch === '(') depth++
+        else if (ch === ')') depth--
+        j++
+      }
+      const raw = body.slice(i + 1, j - 1)
+      const encrypted = await aesEncryptValue(fileKey, raw)
+      pushStr('(')
+      for (const b of encrypted) {
+        if (b === 0x28 || b === 0x29 || b === 0x5c) { out.push(0x5c); out.push(b) }
+        else if (b < 0x20 || b > 0x7e) pushStr('\\' + b.toString(8).padStart(3, '0'))
+        else out.push(b)
+      }
+      pushStr(')')
+      i = j
+    } else if (c === '<' && s[i + 1] !== '<') {
+      const end = s.indexOf('>', i + 1)
+      if (end < 0) { pushStr(c); i++; continue }
+      const hex = s.slice(i + 1, end).replace(/\s+/g, '')
+      if (!/^[0-9a-fA-F]*$/.test(hex)) { pushStr(c); i++; continue }
+      const padded = hex.length % 2 ? hex + '0' : hex
+      const raw = new Uint8Array(padded.length / 2)
+      for (let k = 0; k < raw.length; k++) raw[k] = parseInt(padded.substr(k * 2, 2), 16)
+      pushStr('<' + hexOf(await aesEncryptValue(fileKey, raw)) + '>')
+      i = end + 1
+    } else {
+      out.push(s.charCodeAt(i) & 0xff)
+      i++
+    }
+  }
+
+  if (streamStart >= 0) {
+    pushStr(s.slice(scanEnd, streamStart))
+    pushBytes(await aesEncryptValue(fileKey, body.slice(streamStart, streamEnd)))
+    pushStr(s.slice(streamEnd))
+  } else {
+    pushStr(s.slice(scanEnd))
+  }
+  return new Uint8Array(out)
+}
+
+function buildEncryptDictV5(objNum: number, keys: V5Keys): string {
+  return `${objNum} 0 obj\n<<\n/Filter /Standard\n/V 5\n/R 6\n/Length 256\n` +
+    `/CF <<\n/StdCF <<\n/CFM /AESV3\n/Length 32\n/AuthEvent /DocOpen\n>>\n>>\n` +
+    `/StmF /StdCF\n/StrF /StdCF\n` +
+    `/P ${keys.P}\n/O <${hexOf(keys.O)}>\n/U <${hexOf(keys.U)}>\n` +
+    `/OE <${hexOf(keys.OE)}>\n/UE <${hexOf(keys.UE)}>\n/Perms <${hexOf(keys.Perms)}>\n` +
+    `/EncryptMetadata true\n>>\nendobj\n`
+}
+
 function buildEncryptDict(objNum: number, keys: ProtectionKeys): string {
   return `${objNum} 0 obj\n<<\n/Filter /Standard\n/V 2\n/R 3\n/Length 128\n` +
     `/P ${keys.P}\n/O <${hexOf(keys.O)}>\n/U <${hexOf(keys.U)}>\n>>\nendobj\n`
@@ -285,6 +367,7 @@ export interface ProtectOptions {
   allowModify?: boolean   // default false
   allowAnnotate?: boolean // default true
   ownerPassword?: string  // defaults to user password
+  scheme?: 'aes256' | 'rc4' // default 'aes256' (PDF 2.0 R6); 'rc4' = legacy V2/R3
 }
 
 /** Password-protect a PDF with the native Standard security handler.
@@ -306,8 +389,14 @@ export async function protectPDF(file: File, userPassword: string, opts: Protect
   P = P | 0 // keep as int32; toInt32 via DataView when serialising
   const Psigned = P > 0x7fffffff ? P - 0x100000000 : P
 
+  const scheme = opts.scheme || 'aes256'
   const fileId = crypto.getRandomValues(new Uint8Array(16))
-  const keys = computeKeys(userPassword, opts.ownerPassword || userPassword, Psigned, fileId)
+  const rc4Keys = scheme === 'rc4'
+    ? computeKeys(userPassword, opts.ownerPassword || userPassword, Psigned, fileId)
+    : null
+  const aesKeys = scheme === 'aes256'
+    ? await computeV5Keys(userPassword, opts.ownerPassword || userPassword, Psigned, true)
+    : null
 
   const { header, objects, trailer } = dissect(saved)
   const rootMatch = trailer.match(/\/Root\s+(\d+)\s+(\d+)\s+R/)
@@ -326,11 +415,17 @@ export async function protectPDF(file: File, userPassword: string, opts: Protect
   push(enc.encode(header))
   for (const obj of objects.sort((a, b) => a.num - b.num)) {
     offsets[obj.num] = pos
-    const key = objectKey(keys.fileKey, obj.num, obj.gen)
-    push(encryptObjectBody(obj.body, key))
+    if (aesKeys) {
+      push(await encryptObjectBodyAES(obj.body, aesKeys.fileKey))
+    } else {
+      const key = objectKey(rc4Keys!.fileKey, obj.num, obj.gen)
+      push(encryptObjectBody(obj.body, key))
+    }
   }
   offsets[encryptObjNum] = pos
-  const dictStr = buildEncryptDict(encryptObjNum, { ...keys, P: Psigned })
+  const dictStr = aesKeys
+    ? buildEncryptDictV5(encryptObjNum, aesKeys)
+    : buildEncryptDict(encryptObjNum, { ...rc4Keys!, P: Psigned })
   push(enc.encode(dictStr))
 
   const size = encryptObjNum + 1

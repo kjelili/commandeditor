@@ -110,7 +110,7 @@ const TOOLS = [
   { id: 'totext',      name: 'To Text',     fullName: 'Extract Text',         emoji: '📝', desc: 'TXT or Markdown', requiresPDF: true,    color: '#4338ca', colorLight: '#e0e7ff' },
   { id: 'qrcode',      name: 'QR Code',     fullName: 'Add QR Code',          emoji: '⬛', desc: 'Insert scannable', requiresPDF: true,   color: '#0d9488', colorLight: '#ccfbf1' },
   { id: 'unlock',      name: 'Unlock PDF',  fullName: 'Remove Password',      emoji: '🔓', desc: 'Remove encryption',requiresPDF: true,   color: '#be185d', colorLight: '#fce7f3' },
-  { id: 'protect',     name: 'Protect PDF', fullName: 'Password (legacy RC4-128)', emoji: '🔒', desc: 'Compatible, weaker', requiresPDF: true,  color: '#1d4ed8', colorLight: '#dbeafe' },
+  { id: 'protect',     name: 'Protect PDF', fullName: 'Password (AES-256)', emoji: '🔒', desc: 'Strong encryption', requiresPDF: true,  color: '#1d4ed8', colorLight: '#dbeafe' },
   { id: 'repair',      name: 'Repair PDF',  fullName: 'Repair Damaged PDF',   emoji: '🩹', desc: 'Fix corrupt files',requiresPDF: true,   color: '#b45309', colorLight: '#fef3c7' },
   { id: 'headfoot',    name: 'Header/Footer',fullName: 'Add Header & Footer', emoji: '📑', desc: 'Top & bottom text', requiresPDF: true,   color: '#0369a1', colorLight: '#e0f2fe' },
   { id: 'grayscale',   name: 'Grayscale',   fullName: 'Convert to Grayscale', emoji: '⬜', desc: 'Remove colour',    requiresPDF: true,   color: '#374151', colorLight: '#f3f4f6' },
@@ -778,7 +778,7 @@ export default function PDFTools({
       return
     }
 
-    // ── Stage 3: Protect PDF (native Standard RC4-128 encryption) ───────────
+    // ── Stage 3: Protect PDF (native AES-256, PDF 2.0 V5/R6; RC4 opt-in) ─────
     if (toolId === 'protect') {
       if (!hasPDFs) { showStatus('Upload a PDF to protect'); return }
       if (!protectPassword) { showStatus('Choose a password in the panel below'); onToolSelect('protect'); return }
@@ -792,7 +792,7 @@ export default function PDFTools({
         })
         pushUndo(blob)
         onProcessingComplete(blob, toolId)
-        showStatus('✓ Password set using legacy RC4-128 (for reader compatibility). For sensitive documents use the AES-256 Encrypt tool instead.')
+        showStatus('✓ Password-protected with AES-256 (PDF 2.0). Every reader will prompt for the password on open.')
       } catch (e: any) { showStatus(e.message || 'Protection failed'); onProcessingComplete(new Blob()) }
       return
     }
@@ -2232,7 +2232,7 @@ export default function PDFTools({
               interleave: 'Merges front-page and back-page scans into one correctly ordered document — the classic duplex-scanner rescue.',
               splitbm: 'Splits the PDF at its top-level bookmarks into one file per chapter, delivered as a ZIP.',
               repair: 'Recovers damaged PDFs: byte-level cleanup plus a full structure rebuild, with page rasterization as a last-resort fallback.',
-              protect: 'Adds a PDF open-password using the legacy RC4-128 Standard scheme for maximum reader compatibility (Chrome, Preview, Acrobat all prompt on open). RC4-128 is weaker than modern ciphers — for confidential files use the separate AES-256 Encrypt tool. Nothing is uploaded.',
+              protect: 'Adds a PDF open-password using AES-256 (PDF 2.0, V5/R6/AESV3). Every reader — Chrome, Preview, Acrobat — prompts for the password on open. Processed entirely in your browser; nothing is uploaded.',
               sanitize: 'One-click strip of hidden data: metadata, XMP streams, JavaScript, auto-run actions, embedded files, XFA data, thumbnails, comments.',
               scalepages: 'Resize page content and page box together — by percentage, or fit everything to A4 or Letter.',
               linkedit: 'List, add, or strip clickable hyperlinks. Positions are set as percentages of the page.',
