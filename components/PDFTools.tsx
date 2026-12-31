@@ -56,7 +56,7 @@ import VoiceFillTool from '@/components/VoiceFillTool'
 import NotarizeTool from '@/components/NotarizeTool'
 import { pdfToEpub, webdavUpload, saveToFolder, canUseFsAccess } from '@/utils/interop'
 import { summarizeOnDevice, translateOnDevice, TRANSLATION_PAIRS } from '@/utils/onDeviceAI'
-import { POLICY_PRESETS, getActivePolicy, setActivePolicy } from '@/utils/enterprise'
+import { POLICY_PRESETS, getActivePolicy, setActivePolicy, isToolAllowed } from '@/utils/enterprise'
 
 interface PDFToolsProps {
   files: File[]
@@ -409,6 +409,12 @@ export default function PDFTools({
     window.addEventListener('commandeditor-policy-changed', onChange)
     return () => window.removeEventListener('commandeditor-policy-changed', onChange)
   }, [])
+  // A6-004 defense-in-depth: if a policy-disabled tool ever becomes the active
+  // tool (e.g. a policy is enabled while it is open, or any unforeseen path sets
+  // it), neutralize it immediately so its panel never operates under policy.
+  useEffect(() => {
+    if (selectedTool && !isToolAllowed(selectedTool, policy)) onToolSelect('')
+  }, [selectedTool, policy, onToolSelect])
   const [tilePage, setTilePage] = useState(1)
   // Email HTML
   const [emailHtmlResult, setEmailHtmlResult] = useState<string|null>(null)

@@ -17,6 +17,7 @@ const ESignatureWorkflow = dynamic(() => import('@/components/ESignatureWorkflow
 const FormBuilder = dynamic(() => import('@/components/FormBuilder').then(m => m.FormBuilder), { ssr: false })
 const VisualDiff = dynamic(() => import('@/components/VisualDiff').then(m => m.VisualDiff), { ssr: false })
 import { IS_DESKTOP } from '@/utils/platform'
+import { isToolAllowed, getActivePolicy } from '@/utils/enterprise'
 import { track } from '@vercel/analytics'
 const CloudConnector = dynamic(() => import('@/components/CloudConnector').then(m => m.CloudConnector), { ssr: false })
 const AIAssistant = dynamic(() => import('@/components/AIAssistant').then(m => m.AIAssistant), { ssr: false })
@@ -168,7 +169,7 @@ export default function Home() {
     // Deep-link tool
     const params = new URLSearchParams(window.location.search)
     const tool = params.get('tool')
-    if (tool) {
+    if (tool && isToolAllowed(tool)) {
       setTimeout(() => {
         document.getElementById('app-section')?.scrollIntoView({ behavior: 'smooth' })
         setSelectedTool(tool)
@@ -321,6 +322,13 @@ export default function Home() {
   handleFilesUploadRef.current = handleFilesUpload
 
   const handleToolSelect = (tool: string, clearResult = true) => {
+    // A6-004: central policy authorization. Every tool-activation path (grid,
+    // deep link, voice, recipe, keyboard) reaches this function, so a policy's
+    // disabled tools cannot be opened by routing in through a different entry.
+    if (tool && !isToolAllowed(tool)) {
+      showStatus(`"${tool}" is disabled by your active ${getActivePolicy().label} policy`)
+      return
+    }
     setSelectedTool(prev => {
       // Only clear processedFile if user is picking a genuinely different tool
       if (clearResult && tool && tool !== prev) {
