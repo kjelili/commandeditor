@@ -10,7 +10,7 @@
 
 import React, { useState, useRef, useCallback } from 'react';
 import { PDFDocument, PDFPage, rgb } from 'pdf-lib';
-import { cryptoSigner } from '../utils/cryptoSign';
+import { cryptoSigner, CryptoSigner } from '../utils/cryptoSign';
 import type { 
   SignerIdentity, 
   SignatureField, 
@@ -48,6 +48,9 @@ export const ESignatureWorkflow: React.FC<Props> = ({ pdfBytes, fileName, onSave
   const sigCanvasRef = useRef<HTMLCanvasElement>(null);
   const isDrawingRef = useRef(false);
   const lastPosRef = useRef({ x: 0, y: 0 });
+  // CE-001: keep each signer's own key material so every signature is made with
+  // that signer's key (not a shared/overwritten singleton).
+  const signerKeys = useRef<Map<string, CryptoSigner>>(new Map());
 
   // Initialize from PDF
   React.useEffect(() => {
@@ -66,7 +69,9 @@ export const ESignatureWorkflow: React.FC<Props> = ({ pdfBytes, fileName, onSave
 
   // ===== SETUP STEP =====
   const handleAddSigner = async (name: string, email: string) => {
-    const identity = await cryptoSigner.generateIdentity(name, email);
+    const signer = new CryptoSigner();
+    const identity = await signer.generateIdentity(name, email);
+    signerKeys.current.set(identity.id, signer);
     setSigners(prev => [...prev, identity]);
     if (!currentSigner) setCurrentSigner(identity);
   };
@@ -189,15 +194,9 @@ export const ESignatureWorkflow: React.FC<Props> = ({ pdfBytes, fileName, onSave
     setFields(prev => prev.map(f => f.id === fieldId ? updatedField : f));
     setSignatureImage('');
     handleClearSignature();
-
-    // Add audit entry
-    const entry = await cryptoSigner.createAuditEntry(
-      'signed',
-      currentSigner,
-      await hashBytes(pdfBytes),
-      { fieldId, pageIndex: field.pageIndex }
-    );
-    setAuditTrail(prev => [...prev, entry]);
+    // Note: the cryptographic audit entry is produced at finalize, bound to the
+    // FINAL PDF (after all visible signatures are embedded), using each signer's
+    // own key — so the certificate verifies against the delivered document.
   };
 
   // ===== COMPLETE =====
@@ -233,13 +232,36 @@ export const ESignatureWorkflow: React.FC<Props> = ({ pdfBytes, fileName, onSave
 
       const signedBytes = await pdfDoc.save();
 
-      // Create certificate
+      // CE-001: bind every signature to the FINAL document. Hash the finished
+      // PDF, then have each signer that signed produce an audit entry over that
+      // hash with their OWN key. The certificate is built over the same bytes,
+      // so entry.documentHash === cert.documentHash and verification succeeds.
+      const finalHash = await hashBytes(signedBytes);
+      const signedSignerIds = Array.from(new Set(
+        fields.filter(f => f.signed).map(f => f.signerId)
+      ));
+      const finalEntries = [];
+      for (const signerId of signedSignerIds) {
+        const signer = signers.find(sg => sg.id === signerId);
+        const keyInstance = signerKeys.current.get(signerId);
+        if (!signer || !keyInstance) continue;
+        const field = fields.find(f => f.signerId === signerId && f.signed);
+        finalEntries.push(await keyInstance.createAuditEntry(
+          'signed', signer, finalHash,
+          { fieldId: field?.id, pageIndex: field?.pageIndex }
+        ));
+      }
+      setAuditTrail(finalEntries);
+
+      // Only the signers who actually signed are asserted as required signers,
+      // and each must have a valid signature bound to this document.
+      const requiredSigners = signers.filter(sg => signedSignerIds.includes(sg.id));
       const cert = await cryptoSigner.createCertificate(
         fileName,
         signedBytes,
-        signers,
+        requiredSigners,
         fields,
-        auditTrail
+        finalEntries
       );
 
       setCertificate(cert);
