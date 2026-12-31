@@ -2002,7 +2002,11 @@ export default function PDFTools({
     let fc: any = null
     const initFabric = async () => {
       const fabric = await import('fabric')
-      const FabricClass = fabric.fabric?.Canvas ?? (fabric as any).Canvas
+      // fabric v6+ exposes named exports (Canvas, PencilBrush); v5 nested them
+      // under `fabric.fabric`. Support both so the upgrade is drop-in.
+      const ns: any = (fabric as any).fabric ?? fabric
+      const FabricClass = ns.Canvas
+      const PencilBrush = ns.PencilBrush
       if (!FabricClass) return
       if (fabricCanvas) { try { fabricCanvas.dispose() } catch {} }
       fc = new FabricClass(fabricCanvasRef.current, {
@@ -2011,12 +2015,16 @@ export default function PDFTools({
         height: Math.round((fabricCanvasRef.current!.parentElement?.offsetWidth || 600) * 1.4),
         backgroundColor: 'transparent',
       })
-      if (drawMode === 'pen') {
-        fc.freeDrawingBrush.color = drawColor
-        fc.freeDrawingBrush.width = drawWidth
-      } else if (drawMode === 'highlight') {
-        fc.freeDrawingBrush.color = drawColor.replace('#', '') === 'ffff00' ? 'rgba(255,255,0,0.4)' : 'rgba(255,235,59,0.4)'
-        fc.freeDrawingBrush.width = 18
+      // v6+ no longer auto-creates freeDrawingBrush — instantiate it ourselves.
+      if (!fc.freeDrawingBrush && PencilBrush) fc.freeDrawingBrush = new PencilBrush(fc)
+      if (fc.freeDrawingBrush) {
+        if (drawMode === 'pen') {
+          fc.freeDrawingBrush.color = drawColor
+          fc.freeDrawingBrush.width = drawWidth
+        } else if (drawMode === 'highlight') {
+          fc.freeDrawingBrush.color = drawColor.replace('#', '') === 'ffff00' ? 'rgba(255,255,0,0.4)' : 'rgba(255,235,59,0.4)'
+          fc.freeDrawingBrush.width = 18
+        }
       }
       setFabricCanvas(fc)
     }
