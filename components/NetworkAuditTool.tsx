@@ -38,15 +38,22 @@ export default function NetworkAuditTool() {
   return (
     <div className="card space-y-4 animate-scale-in">
       <div className="flex items-center gap-3"><span className="text-xl">🕵️</span>
-        <div><p className="font-semibold text-sm">Proof of No Upload</p>
-          <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>Live network audit — verify the privacy claim yourself instead of trusting it</p></div>
+        <div><p className="font-semibold text-sm">Network Activity Monitor</p>
+          <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>Watch the page&apos;s outgoing network activity for yourself — a strong indicator, not absolute proof</p></div>
       </div>
 
       <ol className="text-xs space-y-1 pl-4 list-decimal" style={{ color: 'var(--ink-muted)' }}>
         <li>Start the audit below.</li>
         <li>Run any tools on real documents — merge, redact, sign, AI assistant…</li>
-        <li>Stop the audit. Every byte that tried to leave is counted and listed.</li>
+        <li>Stop the audit. Observed outgoing requests are counted and listed.</li>
       </ol>
+      <p className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+        Monitors fetch, XHR, sendBeacon, WebSocket, WebRTC and EventSource on this page
+        (including data placed in URL parameters). It cannot observe traffic originating
+        inside Web Workers or a browser extension, so a CLEAN result is strong evidence —
+        not an absolute guarantee. For formal assurance, capture traffic with your browser&apos;s
+        DevTools Network panel.
+      </p>
 
       {running ? (
         <button onClick={stop} className="btn-primary w-full" style={{ background: '#dc2626' }}>
@@ -68,7 +75,7 @@ export default function NetworkAuditTool() {
           <div className="px-4 py-3 rounded-xl text-center"
                style={{ background: report.verdict === 'CLEAN' ? 'var(--green-light)' : 'var(--red-light, #fee2e2)' }}>
             <p className="font-bold text-sm">
-              {report.verdict === 'CLEAN' ? '✓ CLEAN — no document data left this device' : `⚠ ${report.requests.filter(r => !r.analytics).length} document request${report.requests.filter(r => !r.analytics).length !== 1 ? 's' : ''} detected`}
+              {report.verdict === 'CLEAN' ? '✓ No document-bearing network activity observed' : `⚠ ${report.requests.filter(r => !r.analytics).length} request${report.requests.filter(r => !r.analytics).length !== 1 ? 's' : ''} observed during the window`}
             </p>
             <p className="text-xs mt-1" style={{ color: 'var(--ink-muted)' }}>
               {(report.durationMs / 1000).toFixed(0)}s window · {report.totalBytesOut.toLocaleString()} document bytes out

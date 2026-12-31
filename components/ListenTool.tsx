@@ -23,6 +23,7 @@ export default function ListenTool({ file, onClose, showStatus }: Props) {
   const [loading, setLoading] = useState(true)
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   const [voiceURI, setVoiceURI] = useState('')
+  const [localOnly, setLocalOnly] = useState(true) // CE-005: privacy default — on-device voices only
   const [rate, setRate] = useState(1)
   const [playing, setPlaying] = useState(false)
   const [chapterIdx, setChapterIdx] = useState(0)
@@ -47,7 +48,11 @@ export default function ListenTool({ file, onClose, showStatus }: Props) {
     const loadVoices = () => {
       const v = window.speechSynthesis?.getVoices() || []
       setVoices(v)
-      if (v.length && !voiceURI) setVoiceURI(v.find((x) => x.lang.startsWith('en'))?.voiceURI || v[0].voiceURI)
+      if (v.length && !voiceURI) {
+        const en = v.filter((x) => x.lang.startsWith('en'))
+        const pick = en.find((x) => x.localService) || v.find((x) => x.localService) || en[0] || v[0]
+        setVoiceURI(pick?.voiceURI || '')
+      }
     }
     loadVoices()
     if (window.speechSynthesis) window.speechSynthesis.onvoiceschanged = loadVoices
@@ -139,8 +144,15 @@ export default function ListenTool({ file, onClose, showStatus }: Props) {
               <select value={voiceURI} onChange={(e) => setVoiceURI(e.target.value)}
                       className="w-full text-xs px-2 py-2 rounded-lg"
                       style={{ background: 'var(--surface)', border: '1px solid var(--border)', color: 'var(--ink)' }}>
-                {voices.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>)}
+                {voices.filter((v) => !localOnly || v.localService).map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang}){v.localService ? ' · on-device' : ' · cloud'}</option>)}
               </select>
+              <label className="flex items-center gap-1.5 mt-1 text-[11px] cursor-pointer" style={{ color: 'var(--ink-muted)' }}>
+                <input type="checkbox" checked={localOnly} onChange={(e) => {
+                  const on = e.target.checked; setLocalOnly(on)
+                  if (on) { const cur = voices.find((v) => v.voiceURI === voiceURI); if (cur && !cur.localService) { const loc = voices.find((v) => v.localService && v.lang.startsWith('en')) || voices.find((v) => v.localService); setVoiceURI(loc?.voiceURI || '') } }
+                }} />
+                On-device voices only (some cloud voices send text to the browser maker)
+              </label>
             </div>
             <div>
               <label className="text-xs block mb-1" style={{ color: 'var(--ink-muted)' }}>Speed — {rate}×</label>

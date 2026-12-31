@@ -58,7 +58,7 @@ await ok('compress: multiple PDFs -> a ZIP with one compressed file each', async
 
 await ok('redact: returns a valid PDF with page count intact', async () => {
   const f = fileFrom(await makePDF(3, 'R'), 'r.pdf')
-  const out = await redactPDF(f, [{ page: 2, x: 30, y: 30, w: 120, h: 40 }])
+  const out = await redactPDF(f, [{ page: 2, x: 30, y: 30, w: 120, h: 40 }], undefined, { allowUnrasterized: true })
   assert.ok(await isPdf(out), 'not a PDF')
   assert.equal(await pageCount(out), 3, 'page count changed')
 })
