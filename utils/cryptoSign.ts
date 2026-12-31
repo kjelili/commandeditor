@@ -168,10 +168,22 @@ export class CryptoSigner {
           signaturesValid = false;
           details.push(`✗ Invalid audit signature from ${entry.actor.name}`);
         } else {
-          details.push(`✓ Valid audit signature from ${entry.actor.name}`);
           if (entry.action === 'signed') {
-            validSignedCount++;
-            signedBy.add(entry.actor.id);
+            // CE-001: bind the signature to THIS document. A signature is made
+            // over the audit entry (which embeds documentHash); we additionally
+            // require that hash to equal the certificate's document hash, so a
+            // valid signature produced for a different document cannot be
+            // replayed into this certificate.
+            if (entry.documentHash !== cert.documentHash) {
+              signaturesValid = false;
+              details.push(`✗ Signature from ${entry.actor.name} is for a different document`);
+            } else {
+              validSignedCount++;
+              signedBy.add(entry.actor.id);
+              details.push(`✓ Valid signature from ${entry.actor.name}, bound to this document`);
+            }
+          } else {
+            details.push(`✓ Valid audit signature from ${entry.actor.name}`);
           }
         }
       } else if (entry.action === 'signed') {
