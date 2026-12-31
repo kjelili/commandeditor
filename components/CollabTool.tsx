@@ -89,16 +89,22 @@ export default function CollabTool({ file, showStatus, onClose }: Props) {
       const { joinRoom } = await import('trystero')
       const room = joinRoom({ appId: 'commandeditor-collab' }, clean)
       roomRef.current = room
-      const [sendPin, onPin] = room.makeAction('pin') as any
-      const [sendState, onState] = room.makeAction('pinstate') as any
-      const [sendPresence, onPresence] = room.makeAction('presence') as any
-      actionsRef.current = { sendPin, sendState, sendPresence }
+      // trystero 0.27: makeAction returns an object { send, onMessage, ... }
+      // (older versions returned a [send, receive] tuple).
+      const pinAction = room.makeAction('pin') as any
+      const stateAction = room.makeAction('pinstate') as any
+      const presenceAction = room.makeAction('presence') as any
+      actionsRef.current = {
+        sendPin: (d: any) => pinAction.send(d),
+        sendState: (d: any) => stateAction.send(d),
+        sendPresence: (d: any) => presenceAction.send(d),
+      }
 
-      onPin((pin: Pin) => upsertPin(pin))
-      onState((u: { id: string; state: Pin['state'] }) => {
+      pinAction.onMessage((pin: Pin) => upsertPin(pin))
+      stateAction.onMessage((u: { id: string; state: Pin['state'] }) => {
         setPins(prev => prev.map(p => p.id === u.id ? { ...p, state: u.state } : p))
       })
-      onPresence((known: Pin[]) => { known.forEach(upsertPin) })
+      presenceAction.onMessage((known: Pin[]) => { known.forEach(upsertPin) })
 
       room.onPeerJoin(() => {
         setPeers(p => p + 1)
