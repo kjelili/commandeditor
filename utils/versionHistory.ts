@@ -143,29 +143,65 @@ export async function diffSnapshotsText(a: ArrayBuffer, b: ArrayBuffer): Promise
 // Clears version-history snapshots, the on-device AI index, recent-file names,
 // per-document annotations and the custody chain from this browser. Does not
 // touch UI preferences (theme, tour) or cloud OAuth tokens.
-export async function clearAllDocumentData(): Promise<void> {
-  // IndexedDB stores that hold document bytes / extracted text.
+export interface ClearResult { ok: boolean; failures: string[] }
+
+export async function clearAllDocumentData(): Promise<ClearResult> {
+  const failures: string[] = []
+
+  // CE-006: delete each IndexedDB store and VERIFY it actually went away. A
+  // blocked delete (an open connection elsewhere) or an error must count as a
+  // failure — never report success for a deletion that did not happen.
   const deleteDb = (name: string) =>
     new Promise<void>((resolve) => {
+      let settled = false
+      const done = (ok: boolean, why?: string) => {
+        if (settled) return
+        settled = true
+        if (!ok) failures.push(why || name)
+        resolve()
+      }
       try {
         const req = indexedDB.deleteDatabase(name)
-        req.onsuccess = req.onerror = req.onblocked = () => resolve()
-      } catch { resolve() }
+        req.onsuccess = () => done(true)
+        req.onerror = () => done(false, `${name} (error)`)
+        // A blocked delete has NOT completed — an open connection is holding it.
+        req.onblocked = () => done(false, `${name} (blocked — close other tabs)`)
+        // Safety timeout: if nothing fires, treat as failure rather than success.
+        setTimeout(() => done(false, `${name} (timed out)`), 5000)
+      } catch (e: any) {
+        done(false, `${name} (${e?.message || 'exception'})`)
+      }
     })
+
   await Promise.all([deleteDb(DB_NAME), deleteDb('CommandEditor_AI')])
 
-  // localStorage keys derived from the user's documents.
+  // localStorage keys derived from the user's documents — including fingerprint
+  // and notarization (OpenTimestamps) records, which were previously missed.
   try {
+    const exact = new Set([
+      'commandeditor-recent',
+      'commandeditor-custody-chain',
+      'commandeditor-fingerprints', // document fingerprint registry
+      'ce-ots-proofs',              // notarization / OpenTimestamps proofs
+      'commandeditor-timelock',     // time-locked document bundles
+    ])
     const drop: string[] = []
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)
       if (!k) continue
-      if (
-        k === 'commandeditor-recent' ||
-        k === 'commandeditor-custody-chain' ||
-        k.startsWith('commandeditor-annot-')
-      ) drop.push(k)
+      if (exact.has(k) || k.startsWith('commandeditor-annot-')) drop.push(k)
     }
-    drop.forEach((k) => localStorage.removeItem(k))
-  } catch { /* storage may be unavailable */ }
+    for (const k of drop) {
+      try {
+        localStorage.removeItem(k)
+        if (localStorage.getItem(k) !== null) failures.push(k) // verify removal
+      } catch {
+        failures.push(k)
+      }
+    }
+  } catch (e: any) {
+    failures.push(`localStorage (${e?.message || 'unavailable'})`)
+  }
+
+  return { ok: failures.length === 0, failures }
 }
