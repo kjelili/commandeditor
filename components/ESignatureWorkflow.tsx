@@ -240,6 +240,15 @@ export const ESignatureWorkflow: React.FC<Props> = ({ pdfBytes, fileName, onSave
       const signedSignerIds = Array.from(new Set(
         fields.filter(f => f.signed).map(f => f.signerId)
       ));
+      // Only the signers who actually signed are asserted as required signers.
+      const requiredSigners = signers.filter(sg => signedSignerIds.includes(sg.id));
+
+      // A4-2: each signature covers a canonical manifest (final doc hash +
+      // required signers + their public keys + signature-field metadata), so any
+      // later removal of a signer or alteration of the signer list/fields is
+      // cryptographically detectable at verification time.
+      const manifestHash = await cryptoSigner.computeManifestHash(finalHash, requiredSigners, fields);
+
       const finalEntries = [];
       for (const signerId of signedSignerIds) {
         const signer = signers.find(sg => sg.id === signerId);
@@ -248,14 +257,11 @@ export const ESignatureWorkflow: React.FC<Props> = ({ pdfBytes, fileName, onSave
         const field = fields.find(f => f.signerId === signerId && f.signed);
         finalEntries.push(await keyInstance.createAuditEntry(
           'signed', signer, finalHash,
-          { fieldId: field?.id, pageIndex: field?.pageIndex }
+          { fieldId: field?.id, pageIndex: field?.pageIndex, manifestHash }
         ));
       }
       setAuditTrail(finalEntries);
 
-      // Only the signers who actually signed are asserted as required signers,
-      // and each must have a valid signature bound to this document.
-      const requiredSigners = signers.filter(sg => signedSignerIds.includes(sg.id));
       const cert = await cryptoSigner.createCertificate(
         fileName,
         signedBytes,
