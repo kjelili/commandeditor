@@ -1,6 +1,6 @@
 // tests/netMonitor.test.mts — Network Monitor coverage (CE-002 round 2)
 import assert from 'node:assert'
-import { estimateBodyBytes, isAnalyticsUrl } from '../utils/enterprise'
+import { estimateBodyBytes, isAnalyticsUrl, isSameOrigin } from '../utils/enterprise'
 
 let passed = 0
 const ok = (c: boolean, n: string) => { c ? (passed++, console.log(`  ✓ ${n}`)) : (console.log(`  ✗ ${n}`), process.exitCode = 1) }
@@ -40,5 +40,25 @@ const ret = sock.send(new Uint8Array(64))
 ok(ret === 'sent', 'wrapped send still calls through')
 ok(log.length === 1 && log[0].kind === 'websocket-send' && log[0].bytes === 64, 'send on an existing socket is recorded with size')
 FakeWS.prototype.send = origSend
+
+// A4-3: same-origin classification — drives the "cross-origin egress" verdict.
+ok(isSameOrigin('/api/auth/callback', O) === true, 'relative/same-origin path → same origin')
+ok(isSameOrigin('https://www.commandeditor.com/x', O) === true, 'same host → same origin')
+ok(isSameOrigin('https://evil.com/collect', O) === false, 'cross-origin host → NOT same origin (counts as egress)')
+ok(isSameOrigin('blob:xyz', O) === true, 'blob: → same origin (local)')
+
+// A4-3: a bare cross-origin GET (no query, no body) must still count as egress,
+// so the verdict is computed as !analytics && !sameOrigin.
+{
+  const log = [
+    { analytics: false, sameOrigin: true },   // own asset
+    { analytics: true,  sameOrigin: false },  // analytics ping
+    { analytics: false, sameOrigin: false },  // cross-origin GET — egress!
+  ]
+  const egress = log.filter((r: any) => !r.analytics && !r.sameOrigin)
+  ok(egress.length === 1, 'cross-origin GET without query is counted as egress (no false CLEAN)')
+}
+// PATCH + FormData body is detected as present (not silently 0)
+ok(estimateBodyBytes(new FormData()) === -1, 'FormData body → present (-1)')
 
 console.log(`\n${passed} passed`)

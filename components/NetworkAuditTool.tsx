@@ -9,7 +9,9 @@ import { startNetworkAudit, stopNetworkAudit, AuditReport } from '@/utils/enterp
  * Every competitor *says* "private". This makes it verifiable: start an
  * audit, run any tools on real documents, then stop. The auditor wraps
  * fetch/XHR/WebSocket/sendBeacon and counts every byte that tried to leave
- * the device during the window. Verdict CLEAN means zero egress.
+ * the device during the window. A CLEAN verdict means no cross-origin,
+ * data-bearing requests were observed on the monitored channels — strong
+ * evidence, not an absolute guarantee.
  */
 export default function NetworkAuditTool() {
   const [running, setRunning] = useState(false)
@@ -75,7 +77,7 @@ export default function NetworkAuditTool() {
           <div className="px-4 py-3 rounded-xl text-center"
                style={{ background: report.verdict === 'CLEAN' ? 'var(--green-light)' : 'var(--red-light, #fee2e2)' }}>
             <p className="font-bold text-sm">
-              {report.verdict === 'CLEAN' ? '✓ No document-bearing network activity observed' : `⚠ ${report.requests.filter(r => !r.analytics).length} request${report.requests.filter(r => !r.analytics).length !== 1 ? 's' : ''} observed during the window`}
+              {report.verdict === 'CLEAN' ? '✓ No cross-origin data-bearing requests observed (evidence, not a guarantee)' : `⚠ ${report.requests.filter(r => !r.analytics && !r.sameOrigin).length} cross-origin request${report.requests.filter(r => !r.analytics && !r.sameOrigin).length !== 1 ? 's' : ''} observed — review the list below`}
             </p>
             <p className="text-xs mt-1" style={{ color: 'var(--ink-muted)' }}>
               {(report.durationMs / 1000).toFixed(0)}s window · {report.totalBytesOut.toLocaleString()} document bytes out
