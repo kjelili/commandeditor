@@ -87,7 +87,10 @@ export default function CollabTool({ file, showStatus, onClose }: Props) {
     if (clean.length < 4) { showStatus('Enter a room code (6 characters)'); return }
     try {
       const { joinRoom } = await import('trystero')
-      const room = joinRoom({ appId: 'commandeditor-collab' }, clean)
+      const room = joinRoom({ appId: 'commandeditor-collab',
+        // Pin signalling to a fixed set of public Nostr relays so the CSP
+        // connect-src can allowlist exactly these wss hosts (no open wss:).
+        relayConfig: { urls: ['wss://nos.lol', 'wss://relay.damus.io', 'wss://relay.nostr.band', 'wss://nostr.wine'] } } as any, clean)
       roomRef.current = room
       // trystero 0.27: makeAction returns an object { send, onMessage, ... }
       // (older versions returned a [send, receive] tuple).
