@@ -34,9 +34,11 @@ function openDb(): Promise<IDBDatabase> {
 }
 
 export async function docFingerprint(file: File): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256',
-    new TextEncoder().encode(`${file.name}:${file.size}`))
-  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16)
+  // CE-007: fingerprint the actual file CONTENTS (SHA-256), not name + size.
+  // Two different documents that merely share a filename and byte length used
+  // to collide onto the same version history; hashing the bytes fixes that.
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32)
 }
 
 export async function saveSnapshot(docKey: string, bytes: ArrayBuffer, label: string): Promise<void> {
@@ -135,4 +137,35 @@ export async function diffSnapshotsText(a: ArrayBuffer, b: ArrayBuffer): Promise
   if (laFull.length > MAX_LINES || lbFull.length > MAX_LINES)
     out.push({ kind: 'added', text: `… diff truncated to the first ${MAX_LINES} text lines (document too large) …` })
   return out
+}
+
+// ─── CE-006: one-shot wipe of ALL on-device document data ───────────────────
+// Clears version-history snapshots, the on-device AI index, recent-file names,
+// per-document annotations and the custody chain from this browser. Does not
+// touch UI preferences (theme, tour) or cloud OAuth tokens.
+export async function clearAllDocumentData(): Promise<void> {
+  // IndexedDB stores that hold document bytes / extracted text.
+  const deleteDb = (name: string) =>
+    new Promise<void>((resolve) => {
+      try {
+        const req = indexedDB.deleteDatabase(name)
+        req.onsuccess = req.onerror = req.onblocked = () => resolve()
+      } catch { resolve() }
+    })
+  await Promise.all([deleteDb(DB_NAME), deleteDb('CommandEditor_AI')])
+
+  // localStorage keys derived from the user's documents.
+  try {
+    const drop: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (!k) continue
+      if (
+        k === 'commandeditor-recent' ||
+        k === 'commandeditor-custody-chain' ||
+        k.startsWith('commandeditor-annot-')
+      ) drop.push(k)
+    }
+    drop.forEach((k) => localStorage.removeItem(k))
+  } catch { /* storage may be unavailable */ }
 }

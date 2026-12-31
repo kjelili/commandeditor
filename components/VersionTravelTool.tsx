@@ -71,6 +71,15 @@ export default function VersionTravelTool({ file, current, onRestore, showStatus
     showStatus('🗑 Version history cleared for this document')
   }
 
+  const clearEverything = async () => {
+    if (typeof window !== 'undefined' &&
+        !window.confirm('Permanently delete ALL document data stored in this browser — version history, the on-device AI index, recent-file names, annotations and the custody chain? This cannot be undone. (UI preferences and cloud sign-ins are kept.)')) return
+    const vh = await import('@/utils/versionHistory')
+    await vh.clearAllDocumentData()
+    refresh()
+    showStatus('🗑 All on-device document data cleared from this browser')
+  }
+
   return (
     <div className="card" style={{ padding: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
@@ -100,6 +109,16 @@ export default function VersionTravelTool({ file, current, onRestore, showStatus
           <button className="btn-secondary" onClick={clearAll} style={{ justifySelf: 'start' }}>🗑 Clear history for this document</button>
         </div>
       )}
+
+      <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+        <button className="btn-secondary" onClick={clearEverything} style={{ color: '#b91c1c' }}>
+          🧹 Clear ALL document data from this browser
+        </button>
+        <p style={{ fontSize: 11, color: 'var(--ink-soft)', marginTop: 6 }}>
+          Removes version history, the on-device AI index, recent files, annotations and the custody
+          chain. Use this on a shared computer when you finish. UI preferences and cloud sign-ins are kept.
+        </p>
+      </div>
 
       {diff && (
         <div style={{ marginTop: 12, border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>

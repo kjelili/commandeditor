@@ -4,7 +4,7 @@
  * Auto-Redact — pattern-based redaction powered by lib/redaction.js.
  * Scans the text layer for sensitive data (SSNs, cards, emails, …),
  * lets the user review findings, then draws opaque boxes with pdf-lib.
- * Optional flatten pass rasterizes pages so text is truly unrecoverable.
+ * Redaction always rasterizes affected pages so covered text is unrecoverable.
  */
 
 import React, { useState, useEffect, useRef } from 'react'
@@ -31,7 +31,6 @@ export default function AutoRedactTool({ file, onComplete, onClose, showStatus }
   const [findings, setFindings] = useState<Finding[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [scanned, setScanned] = useState(false)
-  const [flatten, setFlatten] = useState(true)
   const patterns: any = suiteRef.current.patterns
   const allPatterns: string[] = Object.keys(patterns)
   const [activePatterns, setActivePatterns] = useState<Set<string>>(new Set(allPatterns))
@@ -71,14 +70,15 @@ export default function AutoRedactTool({ file, onComplete, onClose, showStatus }
           })
         }
       }
-      let blob = new Blob([await doc.save() as BlobPart], { type: 'application/pdf' })
-      if (flatten) {
-        // Rasterize so the text layer beneath the boxes is destroyed
-        const { flattenPDF } = await import('@/utils/pdfOperations')
-        blob = await flattenPDF(new File([blob], file.name, { type: 'application/pdf' }))
-      }
+      const boxed = new Blob([await doc.save() as BlobPart], { type: 'application/pdf' })
+      // CE-008: redaction is permanent by definition — always rasterize the
+      // affected pages so the text layer beneath the boxes cannot be recovered.
+      // There is no opt-out: a tool labelled "redaction" must not leave
+      // extractable content behind.
+      const { flattenPDF } = await import('@/utils/pdfOperations')
+      const blob = await flattenPDF(new File([boxed], file.name, { type: 'application/pdf' }))
       onComplete(blob)
-      showStatus(`✓ ${chosen.length} item${chosen.length > 1 ? 's' : ''} redacted${flatten ? ' and flattened' : ''}`)
+      showStatus(`✓ ${chosen.length} item${chosen.length > 1 ? 's' : ''} permanently redacted`)
     } catch (e: any) { showStatus('Redaction failed: ' + e.message) }
     setApplying(false)
   }
@@ -133,10 +133,10 @@ export default function AutoRedactTool({ file, onComplete, onClose, showStatus }
               </div>
             ))}
           </div>
-          <label className="flex items-center gap-2 text-xs cursor-pointer">
-            <input type="checkbox" checked={flatten} onChange={e => setFlatten(e.target.checked)} />
-            Flatten pages after redacting (rasterizes — guarantees text can’t be recovered)
-          </label>
+          <p className="text-xs px-3 py-2 rounded-lg" style={{ background: 'rgba(220,38,38,0.06)', border: '1px solid rgba(220,38,38,0.2)', color: '#991b1b' }}>
+            ⚠ Redaction is permanent. Affected pages are rasterized so the covered text
+            cannot be recovered — this cannot be undone.
+          </p>
           <button onClick={apply} disabled={applying || selected.size === 0} className="btn-primary text-sm" style={{ background: '#1c1917' }}>
             {applying ? 'Redacting…' : `⬛ Redact ${selected.size} selected item${selected.size === 1 ? '' : 's'}`}
           </button>

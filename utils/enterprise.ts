@@ -165,7 +165,10 @@ export function startNetworkAudit(): void {
   w.fetch = (input: any, init: any = {}) => {
     const url = typeof input === 'string' ? input : input?.url || ''
     const bytes = estimateBodyBytes(init?.body)
-    if (bytes > 0 || init?.method === 'POST' || init?.method === 'PUT') {
+    const method = (init?.method || (typeof input === 'object' ? input?.method : '') || 'GET').toUpperCase()
+    // CE-002: a GET/HEAD that carries a query string can exfiltrate data via
+    // URL parameters, so record those too — not only requests with a body.
+    if (bytes > 0 || method === 'POST' || method === 'PUT' || /[?]/.test(url)) {
       auditLog.push({ url, bytes, kind: 'fetch', analytics: isAnalyticsUrl(url) })
     }
     return origFetch(input, init)
@@ -178,7 +181,7 @@ export function startNetworkAudit(): void {
     send(body?: any) {
       const meta = (this as any).__ceAudit
       const bytes = estimateBodyBytes(body)
-      if (meta && (bytes > 0 || meta.method === 'POST' || meta.method === 'PUT')) {
+      if (meta && (bytes > 0 || meta.method === 'POST' || meta.method === 'PUT' || /[?]/.test(String(meta.url || '')))) {
         auditLog.push({ url: meta.url, bytes, kind: 'xhr', analytics: isAnalyticsUrl(meta.url) })
       }
       return super.send(body)
@@ -203,6 +206,31 @@ export function startNetworkAudit(): void {
     }
   }
   restoreFns.push(() => { w.WebSocket = OrigWS })
+
+  // CE-002: WebRTC is a peer-to-peer egress channel — record any peer
+  // connection opened during the window.
+  const OrigRTC = w.RTCPeerConnection
+  if (OrigRTC) {
+    w.RTCPeerConnection = class extends OrigRTC {
+      constructor(...args: any[]) {
+        super(...args)
+        auditLog.push({ url: 'webrtc:peer-connection', bytes: 0, kind: 'webrtc', analytics: false })
+      }
+    }
+    restoreFns.push(() => { w.RTCPeerConnection = OrigRTC })
+  }
+
+  // CE-002: server-sent events (EventSource) open a long-lived connection.
+  const OrigES = w.EventSource
+  if (OrigES) {
+    w.EventSource = class extends OrigES {
+      constructor(url: string, cfg?: any) {
+        super(url, cfg)
+        auditLog.push({ url, bytes: 0, kind: 'eventsource', analytics: isAnalyticsUrl(url) })
+      }
+    }
+    restoreFns.push(() => { w.EventSource = OrigES })
+  }
 }
 
 export function stopNetworkAudit(startedAt: string): AuditReport {
