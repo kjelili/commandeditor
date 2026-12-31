@@ -514,7 +514,7 @@ const COMMAND_MAP: Array<{
     keywords: /(translat|in spanish|in french|in german|to spanish|to french|to german|to chinese|another language)/i },
   { action: 'watchfolder' as any, label: 'Watch Folder', emoji: '👁',
     keywords: /(watch folder|hot folder|watch a folder|folder automation|auto-?process folder|monitor folder)/i },
-  { action: 'netaudit' as any, label: 'Proof of No Upload', emoji: '🕵️',
+  { action: 'netaudit' as any, label: 'Network Activity Monitor', emoji: '🕵️',
     keywords: /(no upload|network audit|proof of privacy|verify privacy|audit network|prove (it|no upload)|trust check)/i },
   { action: 'policy' as any, label: 'Policy Presets', emoji: '🏛',
     keywords: /(policy|preset|legal mode|healthcare mode|government mode|hipaa|compliance mode|air-?gap)/i },
