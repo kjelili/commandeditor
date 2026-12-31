@@ -203,8 +203,39 @@ function dissect(bytes: Uint8Array): { header: string; objects: PdfObject[]; tra
  *  from being mistaken for the stream keyword (which would end the dict scan
  *  early and leave the rest of the object unencrypted). Returns -1 if none. */
 function findStreamKeyword(s: string): number {
-  const m = /(>>)([ \t\r\n]*)stream(\r\n|\r|\n)/.exec(s)
-  return m ? (m.index + m[1].length + m[2].length) : -1
+  // String-aware scan: find the `stream` keyword that follows the object's
+  // TOP-LEVEL dictionary close `>>`, while ignoring any `>>`/`stream` text that
+  // occurs inside a literal `(...)` string or a hex `<...>` string. Regex/keyword
+  // matching could be fooled by metadata like "(a >> stream b)"; this cannot.
+  let i = 0
+  while (i < s.length) {
+    const c = s[i]
+    if (c === '(') {
+      // literal string: honour escapes and nested parens
+      let depth = 1; let j = i + 1
+      while (j < s.length && depth > 0) {
+        const ch = s[j]
+        if (ch === '\\') { j += 2; continue }
+        if (ch === '(') depth++
+        else if (ch === ')') depth--
+        j++
+      }
+      i = j; continue
+    }
+    if (c === '<' && s[i + 1] === '<') { i += 2; continue } // dict open
+    if (c === '>' && s[i + 1] === '>') {                     // dict close
+      let j = i + 2
+      while (j < s.length && (s[j] === ' ' || s[j] === '\t' || s[j] === '\r' || s[j] === '\n')) j++
+      if (s.substr(j, 6) === 'stream') return j
+      i += 2; continue
+    }
+    if (c === '<') {                                         // hex string
+      const e = s.indexOf('>', i + 1)
+      i = e < 0 ? s.length : e + 1; continue
+    }
+    i++
+  }
+  return -1
 }
 
 /** Encrypt every literal string, hex string, and stream inside one object
@@ -403,6 +434,64 @@ export interface ProtectOptions {
 
 /** Password-protect a PDF with the native Standard security handler.
  *  Readers will prompt for the password on open. Pure client-side. */
+/** A5-001 fail-closed guard. Independently (of the encryption scanner) extract
+ *  the DECODED contents of every literal string, hex string and stream in the
+ *  document. After encryption, none of these byte-runs may remain in the output;
+ *  if any does, encryption did not fully cover the file and we must refuse to
+ *  export rather than hand back a document that looks encrypted but leaks. */
+function collectSensitiveRuns(bytes: Uint8Array): string[] {
+  const s = toLatin1(bytes)
+  const runs: string[] = []
+  let i = 0
+  while (i < s.length) {
+    const c = s[i]
+    if (c === '(') {
+      let depth = 1; let j = i + 1; let val = ''
+      while (j < s.length && depth > 0) {
+        const ch = s[j]
+        if (ch === '\\') { val += s[j + 1] ?? ''; j += 2; continue }
+        if (ch === '(') { depth++; val += ch }
+        else if (ch === ')') { depth--; if (depth > 0) val += ch }
+        else val += ch
+        j++
+      }
+      if (val.length >= 6) runs.push(val)
+      i = j; continue
+    }
+    if (c === '<' && s[i + 1] === '<') { i += 2; continue }
+    if (c === '<') {
+      const e = s.indexOf('>', i + 1)
+      if (e < 0) { i++; continue }
+      const hex = s.slice(i + 1, e).replace(/\s+/g, '')
+      if (/^[0-9a-fA-F]+$/.test(hex) && hex.length >= 12) {
+        let val = ''
+        for (let k = 0; k + 1 < hex.length; k += 2) val += String.fromCharCode(parseInt(hex.substr(k, 2), 16))
+        if (val.length >= 6) runs.push(val)
+      }
+      i = e + 1; continue
+    }
+    i++
+  }
+  // Stream bodies (raw bytes between stream/endstream) — scan whole file.
+  let p = 0
+  while (true) {
+    const kw = findStreamKeyword(s.slice(p))
+    if (kw < 0) break
+    const abs = p + kw
+    let dataStart = abs + 6
+    if (s[dataStart] === '\r' && s[dataStart + 1] === '\n') dataStart += 2
+    else if (s[dataStart] === '\n' || s[dataStart] === '\r') dataStart += 1
+    const esIdx = s.indexOf('endstream', dataStart)
+    if (esIdx < 0) break
+    let end = esIdx
+    if (s[end - 1] === '\n') end--
+    if (s[end - 1] === '\r') end--
+    if (end - dataStart >= 6) runs.push(s.slice(dataStart, end))
+    p = esIdx + 9
+  }
+  return runs
+}
+
 export async function protectPDF(file: File, userPassword: string, opts: ProtectOptions = {}): Promise<Blob> {
   if (!userPassword) throw new Error('A user password is required')
   const { PDFDocument } = await import('pdf-lib')
@@ -480,5 +569,12 @@ export async function protectPDF(file: File, userPassword: string, opts: Protect
   const total = new Uint8Array(pos)
   let off = 0
   for (const c of chunks) { total.set(c, off); off += c.length }
+  // A5-001: verify no original string/stream content survived as plaintext.
+  const outText = toLatin1(total)
+  for (const run of collectSensitiveRuns(saved)) {
+    if (outText.indexOf(run) !== -1) {
+      throw new Error('Encryption verification failed: some document content would remain readable in the output. Export refused for your safety. (Please report this PDF.)')
+    }
+  }
   return new Blob([total as unknown as BlobPart], { type: 'application/pdf' })
 }

@@ -151,7 +151,9 @@ export function isAnalyticsUrl(url: string, pageOrigin?: string): boolean {
   } catch { /* relative / malformed — fall back to path checks below */ }
   const vercelHost = host === 'vercel-insights.com' || host.endsWith('.vercel-insights.com') || host === 'vitals.vercel-insights.com'
   const vercelPath = /^\/_vercel\/(insights|speed-insights)\b/.test(path)
-  return vercelHost || vercelPath
+  // A5-003: an analytics-like PATH only counts as analytics on our own origin;
+  // the same path on an unrelated host must NOT be excused as analytics.
+  return vercelHost || (vercelPath && isSameOrigin(raw, pageOrigin))
 }
 
 // True when the request targets the page's own origin (the app loading its own
@@ -193,13 +195,18 @@ export function startNetworkAudit(): void {
 
   const origFetch = w.fetch.bind(w)
   w.fetch = (input: any, init: any = {}) => {
-    const url = typeof input === 'string' ? input : input?.url || ''
-    const bytes = estimateBodyBytes(init?.body)
-    const method = (init?.method || (typeof input === 'object' ? input?.method : '') || 'GET').toUpperCase()
-    // A4-3: record EVERY request (any method, with or without a body/query). A
-    // bare GET or a PATCH/DELETE can still carry data in the path or body, so
-    // nothing is filtered out here; the verdict later distinguishes same-origin
-    // asset loads and analytics from cross-origin document egress.
+    // A5-003: input can be a string, a URL object, or a Request object; extract
+    // the URL and body from whichever form is used.
+    const isReq = input && typeof input === 'object' && !(input instanceof URL) && 'url' in input
+    const url = input instanceof URL ? input.href
+      : typeof input === 'string' ? input
+      : (input?.url || input?.href || '')
+    let bytes = estimateBodyBytes(init?.body)
+    if (bytes === 0 && isReq && (input as any).body != null) bytes = -1 // body on the Request object
+    const method = (init?.method || (isReq ? (input as any).method : '') || 'GET').toUpperCase()
+    // A4-3/A5-003: record EVERY request (any method, URL/Request form, body or
+    // not); the verdict distinguishes same-origin asset loads and analytics from
+    // cross-origin or data-bearing egress.
     auditLog.push({ url, bytes, kind: `fetch:${method}`, analytics: isAnalyticsUrl(url), sameOrigin: isSameOrigin(url) })
     return origFetch(input, init)
   }
@@ -207,7 +214,7 @@ export function startNetworkAudit(): void {
 
   const OrigXHR = w.XMLHttpRequest
   w.XMLHttpRequest = class extends OrigXHR {
-    open(method: string, url: string, ...rest: any[]) { (this as any).__ceAudit = { method, url }; return super.open(method, url, ...rest as [any, any, any]) }
+    open(method: string, url: any, ...rest: any[]) { (this as any).__ceAudit = { method, url: url instanceof URL ? url.href : String(url) }; return super.open(method, url, ...rest as [any, any, any]) }
     send(body?: any) {
       const meta = (this as any).__ceAudit
       const bytes = estimateBodyBytes(body)
@@ -284,7 +291,10 @@ export function stopNetworkAudit(startedAt: string): AuditReport {
   // A4-3: document egress = requests to OTHER origins that are not anonymous
   // analytics. Same-origin asset loads and analytics pings are shown for
   // transparency but do not, by themselves, indicate document data leaving.
-  const docEgress = auditLog.filter((r) => !r.analytics && !r.sameOrigin)
+  // A5-003: egress = any non-analytics request that is either cross-origin OR
+  // carries a body (bytes !== 0, including -1 'present but unknown'). A same-origin
+  // GET for an asset (bytes === 0) does not count; a same-origin POST with data does.
+  const docEgress = auditLog.filter((r) => !r.analytics && (!r.sameOrigin || r.bytes !== 0))
   const analyticsPings = auditLog.filter((r) => r.analytics).length
   const totalBytesOut = docEgress.reduce((a, r) => a + Math.max(0, r.bytes), 0)
   return {
