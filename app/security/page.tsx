@@ -12,7 +12,7 @@ function H({ children }: { children: React.ReactNode }) {
 
 export default function SecurityPage() {
   return (
-    <LegalPage title="Security & Compliance" updated="26 August 2026"
+    <LegalPage title="Security & Compliance" updated="31 December 2026"
       downloadHref="/security-compliance.txt" downloadName="CommandEditor-Security-Compliance.txt">
       <p>This page describes how CommandEditor protects documents and is intended to help security and procurement teams evaluate the product. The short version: because your files are processed entirely inside your browser and are never uploaded, most of the usual risk surface simply does not exist.</p>
 
