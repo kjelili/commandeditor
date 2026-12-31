@@ -12,7 +12,7 @@ function H({ children }: { children: React.ReactNode }) {
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy" updated="16 August 2026"
+    <LegalPage title="Privacy Policy" updated="31 December 2026"
       downloadHref="/privacy-policy.txt" downloadName="CommandEditor-Privacy-Policy.txt">
       <p>CommandEditor is a browser-based document toolkit built around a simple principle: your files stay on your device. This policy explains what that means in practice and the few places where data does leave your browser.</p>
       <H>1. No accounts, no file uploads</H>
