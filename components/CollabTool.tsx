@@ -238,14 +238,15 @@ export default function CollabTool({ file, showStatus, onClose }: Props) {
                   {/* Status controls are always available so a reviewer can
                       change or undo a decision; the action matching the current
                       state is hidden. Each change syncs to peers. */}
+                  {/* Accept & Reject are equally pronounced filled chips; Reopen is a subtle ghost. */}
                   {p.state !== 'accepted' && (
-                    <button title="Accept" aria-label="Accept" onClick={() => setState(p.id, 'accepted')} style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--green-light, #10b981)', fontSize: 14, fontWeight: 700 }}>✓</button>
+                    <button title="Accept" aria-label="Accept" onClick={() => setState(p.id, 'accepted')} style={{ border: 'none', cursor: 'pointer', background: '#16a34a', color: '#fff', fontSize: 13, fontWeight: 700, lineHeight: 1, padding: '4px 8px', borderRadius: 6 }}>✓ Accept</button>
                   )}
                   {p.state !== 'rejected' && (
-                    <button title="Reject" aria-label="Reject" onClick={() => setState(p.id, 'rejected')} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#ef4444', fontSize: 14, fontWeight: 700 }}>✗</button>
+                    <button title="Reject" aria-label="Reject" onClick={() => setState(p.id, 'rejected')} style={{ border: 'none', cursor: 'pointer', background: '#ef4444', color: '#fff', fontSize: 13, fontWeight: 700, lineHeight: 1, padding: '4px 8px', borderRadius: 6 }}>✗ Reject</button>
                   )}
                   {p.state !== 'open' && (
-                    <button title="Reopen" aria-label="Reopen" onClick={() => setState(p.id, 'open')} style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--ink-soft)', fontSize: 13 }}>↺</button>
+                    <button title="Reopen" aria-label="Reopen" onClick={() => setState(p.id, 'open')} style={{ border: '1px solid var(--border)', background: 'none', cursor: 'pointer', color: 'var(--ink-soft)', fontSize: 13, fontWeight: 600, lineHeight: 1, padding: '4px 8px', borderRadius: 6 }}>↺ Reopen</button>
                   )}
                 </div>
                 <div style={{ fontSize: 14, color: 'var(--ink)', marginTop: 4 }}>{p.text}</div>
