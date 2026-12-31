@@ -137,20 +137,38 @@ let auditLog: Array<{ url: string; bytes: number; kind: string; analytics?: bool
 // Known anonymous, cookieless analytics endpoints (Vercel Web/Speed Insights).
 // These carry event names/counts only — never document content — so they are
 // labelled and excluded from the file-privacy verdict rather than hidden.
-function isAnalyticsUrl(url: string): boolean {
-  return /_vercel\/insights|_vercel\/speed-insights|vercel-insights\.com/.test(String(url || ''))
+export function isAnalyticsUrl(url: string, pageOrigin?: string): boolean {
+  // Classify by the request's actual destination, not a loose substring, so a
+  // document exfiltration to evil.com/?ref=vercel-insights.com is NOT hidden as
+  // "analytics". Only genuine Vercel analytics endpoints count.
+  const raw = String(url || '')
+  let host = '', path = raw
+  try {
+    const base = pageOrigin || (typeof location !== 'undefined' ? location.href : 'https://x')
+    const u = new URL(raw, base)
+    host = u.hostname.toLowerCase()
+    path = u.pathname
+  } catch { /* relative / malformed — fall back to path checks below */ }
+  const vercelHost = host === 'vercel-insights.com' || host.endsWith('.vercel-insights.com') || host === 'vitals.vercel-insights.com'
+  const vercelPath = /^\/_vercel\/(insights|speed-insights)\b/.test(path)
+  return vercelHost || vercelPath
 }
 let restoreFns: Array<() => void> = []
 
-function estimateBodyBytes(body: any): number {
-  if (!body) return 0
-  if (typeof body === 'string') return body.length
+export function estimateBodyBytes(body: any): number {
+  if (body === null || body === undefined || body === '') return 0
+  if (typeof body === 'string') {
+    try { return new TextEncoder().encode(body).length } catch { return body.length }
+  }
   if (body instanceof ArrayBuffer) return body.byteLength
-  if (ArrayBuffer.isView(body)) return body.byteLength
-  if (body instanceof Blob) return body.size
-  if (body instanceof FormData) return -1 // unknown but non-zero intent
-  if (body instanceof URLSearchParams) return body.toString().length
-  return 0
+  if (ArrayBuffer.isView(body)) return (body as ArrayBufferView).byteLength
+  if (typeof Blob !== 'undefined' && body instanceof Blob) return body.size
+  if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) return body.toString().length
+  if (typeof FormData !== 'undefined' && body instanceof FormData) return -1 // present, size unknown
+  if (typeof ReadableStream !== 'undefined' && body instanceof ReadableStream) return -1 // streamed upload — present, size unknown
+  // Any other non-empty body (e.g. a plain object serialized elsewhere) is
+  // present with unknown size — report -1 so it is never silently treated as 0.
+  return -1
 }
 
 export function startNetworkAudit(): void {
@@ -206,6 +224,20 @@ export function startNetworkAudit(): void {
     }
   }
   restoreFns.push(() => { w.WebSocket = OrigWS })
+
+  // CE-002: patch WebSocket.prototype.send so OUTGOING MESSAGES on any socket —
+  // including ones opened before the audit started — are recorded, not just new
+  // connections.
+  if (OrigWS && OrigWS.prototype && typeof OrigWS.prototype.send === 'function') {
+    const origSend = OrigWS.prototype.send
+    OrigWS.prototype.send = function (this: WebSocket, data: any) {
+      try {
+        auditLog.push({ url: this.url || 'websocket', bytes: estimateBodyBytes(data), kind: 'websocket-send', analytics: isAnalyticsUrl(this.url || '') })
+      } catch { /* never break the send */ }
+      return origSend.call(this, data)
+    }
+    restoreFns.push(() => { OrigWS.prototype.send = origSend })
+  }
 
   // CE-002: WebRTC is a peer-to-peer egress channel — record any peer
   // connection opened during the window.
