@@ -229,11 +229,17 @@ export default function CollabTool({ file, showStatus, onClose }: Props) {
                   <span style={{ fontSize: 12, color: 'var(--accent, #2563eb)', fontWeight: 600 }}>p.{p.page}</span>
                   <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{p.author}</span>
                   <span style={{ flex: 1 }} />
-                  {p.state === 'open' && (
-                    <>
-                      <button onClick={() => setState(p.id, 'accepted')} style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--green-light, #10b981)', fontSize: 13 }}>✓</button>
-                      <button onClick={() => setState(p.id, 'rejected')} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#ef4444', fontSize: 13 }}>✗</button>
-                    </>
+                  {/* Status controls are always available so a reviewer can
+                      change or undo a decision; the action matching the current
+                      state is hidden. Each change syncs to peers. */}
+                  {p.state !== 'accepted' && (
+                    <button title="Accept" aria-label="Accept" onClick={() => setState(p.id, 'accepted')} style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--green-light, #10b981)', fontSize: 14, fontWeight: 700 }}>✓</button>
+                  )}
+                  {p.state !== 'rejected' && (
+                    <button title="Reject" aria-label="Reject" onClick={() => setState(p.id, 'rejected')} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#ef4444', fontSize: 14, fontWeight: 700 }}>✗</button>
+                  )}
+                  {p.state !== 'open' && (
+                    <button title="Reopen" aria-label="Reopen" onClick={() => setState(p.id, 'open')} style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--ink-soft)', fontSize: 13 }}>↺</button>
                   )}
                 </div>
                 <div style={{ fontSize: 14, color: 'var(--ink)', marginTop: 4 }}>{p.text}</div>
