@@ -243,11 +243,19 @@ export const ESignatureWorkflow: React.FC<Props> = ({ pdfBytes, fileName, onSave
       // Only the signers who actually signed are asserted as required signers.
       const requiredSigners = signers.filter(sg => signedSignerIds.includes(sg.id));
 
-      // A4-2: each signature covers a canonical manifest (final doc hash +
-      // required signers + their public keys + signature-field metadata), so any
-      // later removal of a signer or alteration of the signer list/fields is
-      // cryptographically detectable at verification time.
-      const manifestHash = await cryptoSigner.computeManifestHash(finalHash, requiredSigners, fields);
+      // A4-2 / A6-002: each signature covers a canonical manifest that binds the
+      // final doc hash, the required signers + public keys, the signature-field
+      // metadata (position, timestamp, signature image), AND the certificate
+      // metadata (id, creation time, document name). The certificate id and
+      // creation time are generated HERE so the exact same values can be bound
+      // into the manifest and carried on the certificate — any later alteration
+      // of a signer, field, or certificate metadata fails verification.
+      const createdAt = Date.now();
+      const certificateId = await cryptoSigner.deriveCertificateId(finalHash, createdAt);
+      const manifestHash = await cryptoSigner.computeManifestHash(
+        finalHash, requiredSigners, fields,
+        { certificateId, createdAt, documentName: fileName }
+      );
 
       const finalEntries = [];
       for (const signerId of signedSignerIds) {
@@ -267,7 +275,8 @@ export const ESignatureWorkflow: React.FC<Props> = ({ pdfBytes, fileName, onSave
         signedBytes,
         requiredSigners,
         fields,
-        finalEntries
+        finalEntries,
+        { certificateId, createdAt }
       );
 
       setCertificate(cert);

@@ -20,10 +20,12 @@ async function makeSignedCert() {
     { id: 'f1', pageIndex: 0, x: 10, y: 10, width: 100, height: 40, signerId: idA.id, signed: true },
     { id: 'f2', pageIndex: 0, x: 10, y: 60, width: 100, height: 40, signerId: idB.id, signed: true },
   ] as any
-  const manifestHash = await A.computeManifestHash(finalHash, [idA, idB], fields)
+  const createdAt = Date.now()
+  const certificateId = await A.deriveCertificateId(finalHash, createdAt)
+  const manifestHash = await A.computeManifestHash(finalHash, [idA, idB], fields, { certificateId, createdAt, documentName: 'c.pdf' })
   const eA = await A.createAuditEntry('signed', idA, finalHash, { fieldId: 'f1', manifestHash })
   const eB = await B.createAuditEntry('signed', idB, finalHash, { fieldId: 'f2', manifestHash })
-  const cert = await A.createCertificate('c.pdf', finalBytes, [idA, idB], fields, [eA, eB])
+  const cert = await A.createCertificate('c.pdf', finalBytes, [idA, idB], fields, [eA, eB], { certificateId, createdAt })
   return { A, cert, finalBytes }
 }
 

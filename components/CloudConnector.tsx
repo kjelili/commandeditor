@@ -20,6 +20,7 @@ import {
   DESKTOP_RELAY_ORIGIN,
 } from '../lib/cloudDesktopAuth';
 import { IS_DESKTOP } from '../utils/platform';
+import { generateOAuthState, storeOAuthState, validateOAuthState } from '../lib/oauthState';
 
 interface Props {
   onFileSelect: (bytes: Uint8Array, name: string) => void;
@@ -58,7 +59,7 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
 
   // Load auth states from localStorage on mount
   useEffect(() => {
-    const saved = localStorage.getItem('commandeditor_cloud_auth');
+    const saved = sessionStorage.getItem('commandeditor_cloud_auth');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -86,7 +87,7 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
   const saveAuthState = (provider: CloudProvider, state: CloudAuthState) => {
     const updated = { ...authStates, [provider]: state };
     setAuthStates(updated);
-    localStorage.setItem('commandeditor_cloud_auth', JSON.stringify(updated));
+    sessionStorage.setItem('commandeditor_cloud_auth', JSON.stringify(updated));
   };
 
   // ===== GOOGLE DRIVE =====
@@ -123,14 +124,16 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
 
     const redirectUri = `${window.location.origin}/api/auth/google/callback`;
 
-    const state = btoa(JSON.stringify({ provider: 'google_drive', nonce: Math.random() }));
+    // A6-005: cryptographically-secure state, stored for one-time validation.
+    const state = generateOAuthState();
+    storeOAuthState('google_drive', state);
 
     const url = `https://accounts.google.com/o/oauth2/v2/auth?` +
       `client_id=${clientId}&` +
       `redirect_uri=${encodeURIComponent(redirectUri)}&` +
       `response_type=token&` +
       `scope=${encodeURIComponent(scope)}&` +
-      `state=${state}&` +
+      `state=${encodeURIComponent(state)}&` +
       `prompt=consent`;
 
     // For pure client-side without backend, use popup + postMessage
@@ -139,6 +142,12 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
     window.addEventListener('message', (event) => {
       if (event.origin !== window.location.origin) return;
       if (event.data?.type === 'oauth_callback' && event.data.provider === 'google_drive') {
+        // A6-005: reject a callback whose state does not match the one we issued.
+        if (!validateOAuthState('google_drive', event.data.state)) {
+          setErrorMsg('Sign-in rejected: security token mismatch. Please try again.');
+          popup?.close();
+          return;
+        }
         const authState: CloudAuthState = {
           provider: 'google_drive',
           accessToken: event.data.access_token,
@@ -337,10 +346,14 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
     // Implicit token flow returns a short-lived (~4h) access token in the URL
     // fragment. token_access_type=offline is only valid for the auth-code flow
     // (response_type=code) and Dropbox rejects it here — so it must be omitted.
+    const state = generateOAuthState();
+    storeOAuthState('dropbox', state);
+
     const url = `https://www.dropbox.com/oauth2/authorize?` +
       `client_id=${clientId}&` +
       `redirect_uri=${encodeURIComponent(redirectUri)}&` +
       `scope=${encodeURIComponent('files.metadata.read files.content.read files.content.write')}&` +
+      `state=${encodeURIComponent(state)}&` +
       `response_type=token`;
 
     const popup = window.open(url, 'dropbox_auth', 'width=500,height=600');
@@ -348,6 +361,11 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
     window.addEventListener('message', (event) => {
       if (event.origin !== window.location.origin) return;
       if (event.data?.type === 'oauth_callback' && event.data.provider === 'dropbox') {
+        if (!validateOAuthState('dropbox', event.data.state)) {
+          setErrorMsg('Sign-in rejected: security token mismatch. Please try again.');
+          popup?.close();
+          return;
+        }
         const authState: CloudAuthState = {
           provider: 'dropbox',
           accessToken: event.data.access_token,
@@ -560,17 +578,26 @@ export const CloudConnector: React.FC<Props> = ({ onFileSelect, onSaveToCloud, m
     // signed into an org tenant (e.g. a university) that doesn't have the app.
     // If org/work OneDrive is needed later, register the app as multi-tenant
     // and switch this back to /common.
+    const state = generateOAuthState();
+    storeOAuthState('onedrive', state);
+
     const url = `https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?` +
       `client_id=${clientId}&` +
       `redirect_uri=${encodeURIComponent(redirectUri)}&` +
       `response_type=token&` +
-      `scope=${encodeURIComponent(scope)}`;
+      `scope=${encodeURIComponent(scope)}&` +
+      `state=${encodeURIComponent(state)}`;
 
     const popup = window.open(url, 'onedrive_auth', 'width=500,height=600');
 
     window.addEventListener('message', (event) => {
       if (event.origin !== window.location.origin) return;
       if (event.data?.type === 'oauth_callback' && event.data.provider === 'onedrive') {
+        if (!validateOAuthState('onedrive', event.data.state)) {
+          setErrorMsg('Sign-in rejected: security token mismatch. Please try again.');
+          popup?.close();
+          return;
+        }
         const authState: CloudAuthState = {
           provider: 'onedrive',
           accessToken: event.data.access_token,

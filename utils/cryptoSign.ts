@@ -102,20 +102,32 @@ export class CryptoSigner {
     );
   }
 
+  /** Deterministically derive a certificate id from the signed document hash and
+   *  creation time, so the id is reproducible and can be bound into the manifest. */
+  async deriveCertificateId(documentHash: string, createdAt: number): Promise<string> {
+    return this.hashString(documentHash + ':' + String(createdAt));
+  }
+
   async createCertificate(
     documentName: string,
     documentBytes: Uint8Array,
     signers: SignerIdentity[],
     fields: SignatureField[],
-    auditTrail: AuditEntry[]
+    auditTrail: AuditEntry[],
+    opts?: { certificateId?: string; createdAt?: number }
   ): Promise<SigningCertificate> {
     const hash = await this.hashBytes(documentBytes);
-    const certId = await this.hashString(hash + Date.now().toString());
+    // A6-002: use the SAME id/date that were bound into the signed manifest, so
+    // verification can authenticate them. Fall back to fresh values only when a
+    // caller does not pre-generate them (they are still covered by the manifest
+    // via verifyCertificate, which recomputes from the cert's own fields).
+    const createdAt = opts?.createdAt ?? Date.now();
+    const certId = opts?.certificateId ?? await this.deriveCertificateId(hash, createdAt);
 
     return {
       documentHash: hash,
       documentName,
-      createdAt: Date.now(),
+      createdAt,
       signers,
       auditTrail,
       signatureFields: fields,
@@ -137,12 +149,26 @@ export class CryptoSigner {
   async computeManifestHash(
     documentHash: string,
     signers: SignerIdentity[],
-    fields: SignatureField[]
+    fields: SignatureField[],
+    meta?: { certificateId?: string; createdAt?: number; documentName?: string }
   ): Promise<string> {
+    // A6-002: the manifest now binds ALL security-relevant certificate metadata —
+    // certificate id, creation time, document name — and, per signature field,
+    // the timestamp and the signature image data. Previously these were unsigned,
+    // so they could be altered while the certificate still verified. Binding them
+    // means any such edit changes the manifest hash and fails verification.
     const manifest = {
       documentHash,
+      certificateId: meta?.certificateId ?? '',
+      createdAt: meta?.createdAt ?? 0,
+      documentName: meta?.documentName ?? '',
       signers: (signers || []).map((s) => ({ id: s.id, name: s.name, email: s.email, publicKeyJwk: s.publicKeyJwk })),
-      fields: (fields || []).map((f) => ({ id: f.id, signerId: f.signerId, pageIndex: f.pageIndex, x: f.x, y: f.y, width: f.width, height: f.height, signed: !!f.signed })),
+      fields: (fields || []).map((f) => ({
+        id: f.id, signerId: f.signerId, pageIndex: f.pageIndex,
+        x: f.x, y: f.y, width: f.width, height: f.height, signed: !!f.signed,
+        timestamp: f.timestamp ?? null,
+        signatureData: f.signatureData ?? null,
+      })),
     }
     return this.hashString(this.canonical(manifest))
   }
@@ -161,7 +187,10 @@ export class CryptoSigner {
     // Each signed entry embeds (and signs) the manifest hash it was created with;
     // if the signer list, identities, public keys or field metadata were altered
     // — or a signer was removed — the recomputed hash no longer matches.
-    const expectedManifest = await this.computeManifestHash(cert.documentHash, cert.signers, cert.signatureFields);
+    const expectedManifest = await this.computeManifestHash(
+      cert.documentHash, cert.signers, cert.signatureFields,
+      { certificateId: cert.certificateId, createdAt: cert.createdAt, documentName: cert.documentName }
+    );
 
     if (hashMatch) {
       details.push('✓ Document hash matches certificate');
