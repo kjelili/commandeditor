@@ -139,7 +139,13 @@ export class CryptoSigner {
       details.push('✗ Document has been modified since signing');
     }
 
+    // CE-001: a certificate is only valid if it actually carries verified
+    // signatures. signaturesValid starts true but we additionally require at
+    // least one VALID signing signature, and a valid signature from every
+    // required signer. An unsigned (or partially signed) certificate must fail.
     let signaturesValid = true;
+    let validSignedCount = 0;
+    const signedBy = new Set<string>();
     for (const entry of cert.auditTrail) {
       if (entry.signature && entry.actor.publicKeyJwk) {
         const entryData = new TextEncoder().encode(
@@ -163,14 +169,38 @@ export class CryptoSigner {
           details.push(`✗ Invalid audit signature from ${entry.actor.name}`);
         } else {
           details.push(`✓ Valid audit signature from ${entry.actor.name}`);
+          if (entry.action === 'signed') {
+            validSignedCount++;
+            signedBy.add(entry.actor.id);
+          }
         }
+      } else if (entry.action === 'signed') {
+        // A signing action with no cryptographic signature is not acceptable.
+        signaturesValid = false;
+        details.push(`✗ Signing entry without a digital signature from ${entry.actor?.name ?? 'unknown signer'}`);
       }
     }
 
+    // Reject certificates that carry no valid signatures at all.
+    if (validSignedCount === 0) {
+      signaturesValid = false;
+      details.push('✗ Certificate contains no valid digital signatures');
+    }
+
+    // Require a valid signature from every declared signer.
+    const requiredSigners = cert.signers ?? [];
+    const missing = requiredSigners.filter((signer) => !signedBy.has(signer.id));
+    const signersComplete = missing.length === 0;
+    if (requiredSigners.length > 0 && !signersComplete) {
+      details.push(`✗ Missing valid signature from: ${missing.map((s) => s.name).join(', ')}`);
+    }
+
+    const allSignaturesValid = signaturesValid && validSignedCount > 0 && signersComplete;
+
     return {
-      valid: hashMatch && signaturesValid,
+      valid: hashMatch && allSignaturesValid,
       hashMatch,
-      signaturesValid,
+      signaturesValid: allSignaturesValid,
       details,
     };
   }

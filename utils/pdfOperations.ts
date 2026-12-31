@@ -462,7 +462,8 @@ export async function cropPDF(
 export async function redactPDF(
   file: File,
   regions: Array<{ page: number; x: number; y: number; w: number; h: number }>,
-  onProgress?: (page: number, total: number) => void
+  onProgress?: (page: number, total: number) => void,
+  opts?: { allowUnrasterized?: boolean }
 ): Promise<Blob> {
   const { PDFDocument, rgb } = await import('pdf-lib')
 
@@ -479,7 +480,16 @@ export async function redactPDF(
 
   // Phase 2 — rasterize the affected pages so the covered content is destroyed.
   const canRaster = typeof document !== 'undefined'
-  if (!canRaster || affected.size === 0) return pdfBlob(boxedBytes)
+  // No redactions → nothing to destroy, safe passthrough.
+  if (affected.size === 0) return pdfBlob(boxedBytes)
+  // CE-008: without a canvas we cannot rasterize, so boxes-only output would
+  // leave the covered text recoverable. Refuse by default rather than return a
+  // PDF that looks redacted but isn't. Callers that only need the box-drawing
+  // behaviour (e.g. unit tests) must opt in explicitly.
+  if (!canRaster) {
+    if (opts?.allowUnrasterized) return pdfBlob(boxedBytes)
+    throw new Error('Redaction requires a browser canvas to permanently remove covered content. Refusing to emit a PDF with recoverable text underneath the redaction boxes.')
+  }
 
   const pdfjsLib = await getPdfjs()
   const renderDoc = await pdfjsLib.getDocument({ standardFontDataUrl: '/pdf-standard-fonts/', data: boxedBytes.slice(0) }).promise

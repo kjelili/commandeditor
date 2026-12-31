@@ -64,7 +64,7 @@ await ok('edit: text overlay preserves page count + valid PDF', async () => {
 
 await ok('redact: draws box, keeps page count, valid PDF', async () => {
   const f = fileFrom(await makePDF(2, 'R'), 'r.pdf')
-  const out = await redactPDF(f, [{ page: 1, x: 10, y: 10, w: 100, h: 20 }])
+  const out = await redactPDF(f, [{ page: 1, x: 10, y: 10, w: 100, h: 20 }], undefined, { allowUnrasterized: true })
   assert.ok(await isPdf(out))
   assert.equal(await pageCount(out), 2)
 })

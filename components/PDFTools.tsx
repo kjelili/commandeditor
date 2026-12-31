@@ -110,7 +110,7 @@ const TOOLS = [
   { id: 'totext',      name: 'To Text',     fullName: 'Extract Text',         emoji: '📝', desc: 'TXT or Markdown', requiresPDF: true,    color: '#4338ca', colorLight: '#e0e7ff' },
   { id: 'qrcode',      name: 'QR Code',     fullName: 'Add QR Code',          emoji: '⬛', desc: 'Insert scannable', requiresPDF: true,   color: '#0d9488', colorLight: '#ccfbf1' },
   { id: 'unlock',      name: 'Unlock PDF',  fullName: 'Remove Password',      emoji: '🔓', desc: 'Remove encryption',requiresPDF: true,   color: '#be185d', colorLight: '#fce7f3' },
-  { id: 'protect',     name: 'Protect PDF', fullName: 'Protect with Password', emoji: '🔒', desc: 'Native encryption', requiresPDF: true,  color: '#1d4ed8', colorLight: '#dbeafe' },
+  { id: 'protect',     name: 'Protect PDF', fullName: 'Password (legacy RC4-128)', emoji: '🔒', desc: 'Compatible, weaker', requiresPDF: true,  color: '#1d4ed8', colorLight: '#dbeafe' },
   { id: 'repair',      name: 'Repair PDF',  fullName: 'Repair Damaged PDF',   emoji: '🩹', desc: 'Fix corrupt files',requiresPDF: true,   color: '#b45309', colorLight: '#fef3c7' },
   { id: 'headfoot',    name: 'Header/Footer',fullName: 'Add Header & Footer', emoji: '📑', desc: 'Top & bottom text', requiresPDF: true,   color: '#0369a1', colorLight: '#e0f2fe' },
   { id: 'grayscale',   name: 'Grayscale',   fullName: 'Convert to Grayscale', emoji: '⬜', desc: 'Remove colour',    requiresPDF: true,   color: '#374151', colorLight: '#f3f4f6' },
@@ -132,7 +132,7 @@ const TOOLS = [
   { id: 'topptx',      name: 'PDF→PPTX',    fullName: 'PDF to PowerPoint',    emoji: '📊', desc: 'Slides from PDF',  requiresPDF: true,   color: '#ea580c', colorLight: '#ffedd5' },
   { id: 'hashcheck',   name: 'File Hash',   fullName: 'File Integrity (SHA-256)',emoji:'🔑',desc:'Verify integrity', requiresPDF: false,  color: '#6366f1', colorLight: '#e0e7ff' },
   { id: 'ocr',         name: 'OCR',         fullName: 'OCR — Make Searchable',    emoji:'🔎',desc:'Scan to text',     requiresPDF: true,   color: '#0891b2', colorLight: '#cffafe' },
-  { id: 'aesencrypt',  name: 'Encrypt',     fullName: 'Encrypt / Decrypt (AES-256)',emoji:'🛡',desc:'Password-protect, truly',  requiresPDF: false,  color: '#7c3aed', colorLight: '#ede9fe' },
+  { id: 'aesencrypt',  name: 'Encrypt',     fullName: 'Encrypt / Decrypt (AES-256)',emoji:'🛡',desc:'Strong — recommended',  requiresPDF: false,  color: '#7c3aed', colorLight: '#ede9fe' },
   // ── v6 NEW TOOLS ────────────────────────────────────────────────────────
   { id: 'readability',  name: 'Readability', fullName: 'Readability Score',        emoji:'📖',desc:'Reading level & stats',requiresPDF:true, color:'#0891b2',colorLight:'#cffafe' },
   { id: 'pdfcompare',   name: 'Compare',     fullName: 'Compare Two PDFs',         emoji:'⚖️',desc:'Diff two documents',  requiresPDF:true, color:'#7c3aed',colorLight:'#ede9fe' },
@@ -193,7 +193,7 @@ const TOOLS = [
   { id: 'summarize',   name: 'Summarize',   fullName: 'On-Device AI Summary',     emoji:'📝', desc:'Key points, no cloud',  requiresPDF:true,  color:'#0d9488',colorLight:'#ccfbf1' },
   { id: 'translate',   name: 'Translate',   fullName: 'On-Device Translation',    emoji:'🌍', desc:'9 language pairs',      requiresPDF:true,  color:'#4338ca',colorLight:'#e0e7ff' },
   { id: 'watchfolder', name: 'Watch Folder',fullName: 'Watch Folder Automation',  emoji:'👁', desc:'Hot-folder auto-process',requiresPDF:false,color:'#0369a1',colorLight:'#e0f2fe' },
-  { id: 'netaudit',    name: 'No-Upload',   fullName: 'Proof of No Upload',       emoji:'🕵️', desc:'Live network audit',    requiresPDF:false, color:'#059669',colorLight:'#d1fae5' },
+  { id: 'netaudit',    name: 'Net Monitor', fullName: 'Network Activity Monitor', emoji:'🕵️', desc:'Watch outgoing requests',requiresPDF:false, color:'#059669',colorLight:'#d1fae5' },
   { id: 'policy',      name: 'Policy',      fullName: 'Enterprise Policy Presets',emoji:'🏛', desc:'Legal/health/gov modes',requiresPDF:false, color:'#1c1917',colorLight:'#f5f5f4' },
   // ── v11 MOAT PACK ───────────────────────────────────────────────────────
   { id: 'collab',      name: 'Co-Review',   fullName: 'Co-Review Room (P2P)',     emoji:'🤝', desc:'Serverless collaboration',requiresPDF:true, color:'#0d9488',colorLight:'#ccfbf1' },
@@ -792,7 +792,7 @@ export default function PDFTools({
         })
         pushUndo(blob)
         onProcessingComplete(blob, toolId)
-        showStatus('✓ Password-protected (128-bit). Readers will ask for the password on open.')
+        showStatus('✓ Password set using legacy RC4-128 (for reader compatibility). For sensitive documents use the AES-256 Encrypt tool instead.')
       } catch (e: any) { showStatus(e.message || 'Protection failed'); onProcessingComplete(new Blob()) }
       return
     }
@@ -2224,7 +2224,7 @@ export default function PDFTools({
               interleave: 'Merges front-page and back-page scans into one correctly ordered document — the classic duplex-scanner rescue.',
               splitbm: 'Splits the PDF at its top-level bookmarks into one file per chapter, delivered as a ZIP.',
               repair: 'Recovers damaged PDFs: byte-level cleanup plus a full structure rebuild, with page rasterization as a last-resort fallback.',
-              protect: 'Adds a real PDF password (128-bit Standard encryption). Every reader — Chrome, Preview, Acrobat — will prompt on open. Nothing is uploaded.',
+              protect: 'Adds a PDF open-password using the legacy RC4-128 Standard scheme for maximum reader compatibility (Chrome, Preview, Acrobat all prompt on open). RC4-128 is weaker than modern ciphers — for confidential files use the separate AES-256 Encrypt tool. Nothing is uploaded.',
               sanitize: 'One-click strip of hidden data: metadata, XMP streams, JavaScript, auto-run actions, embedded files, XFA data, thumbnails, comments.',
               scalepages: 'Resize page content and page box together — by percentage, or fit everything to A4 or Letter.',
               linkedit: 'List, add, or strip clickable hyperlinks. Positions are set as percentages of the page.',
