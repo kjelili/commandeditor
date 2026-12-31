@@ -1,0 +1,57 @@
+// tests/pdfCryptoAES.test.mts — native AES-256 (PDF 2.0, V5/R6) encryption.
+import { PDFDocument } from 'pdf-lib'
+import { protectPDF } from '../utils/pdfCrypto'
+import { aesEcbBlock } from '../utils/pdfCryptoAES'
+
+let passed = 0, failed = 0
+const ok = (c: boolean, n: string) => { c ? (passed++, console.log(`  ✓ ${n}`)) : (failed++, console.log(`  ✗ ${n}`)) }
+const hex = (u: Uint8Array) => Array.from(u, b => b.toString(16).padStart(2, '0')).join('')
+const fromHex = (s: string) => new Uint8Array(s.match(/../g)!.map(h => parseInt(h, 16)))
+
+console.log('pdfCryptoAES tests')
+
+// FIPS-197 AES-256 known-answer (guards the core cipher)
+ok(hex(aesEcbBlock(fromHex('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f'),
+  fromHex('00112233445566778899aabbccddeeff'))) === '8ea2b7ca516745bfeafc49904b496089', 'AES-256 FIPS-197 vector')
+
+async function makePdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create()
+  doc.setTitle('Confidential'); const page = doc.addPage([400, 400])
+  page.drawText('CLASSIFIED PAYLOAD', { x: 40, y: 300, size: 18, font: await doc.embedFont('Helvetica') })
+  return await doc.save()
+}
+const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs' as any)
+;(pdfjs as any).GlobalWorkerOptions.workerSrc = new URL('../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs', import.meta.url).pathname
+const openWith = async (bytes: Uint8Array, password: string) => {
+  const d = await (pdfjs as any).getDocument({ data: bytes.slice(), password }).promise
+  const pg = await d.getPage(1); const tc = await pg.getTextContent()
+  const text = tc.items.map((i: any) => i.str).join(''); await d.destroy(); return { pages: d.numPages, text }
+}
+
+const base = await makePdf()
+const file = () => new File([base as unknown as BlobPart], 'c.pdf', { type: 'application/pdf' })
+
+// Default scheme must be AES-256 (V5/R6/AESV3) — NOT legacy RC4.
+const aesBytes = new Uint8Array(await (await protectPDF(file(), 'pw-strong')).arrayBuffer())
+const aesText = new TextDecoder('latin1').decode(aesBytes)
+ok(/\/V 5\b/.test(aesText) && /\/R 6\b/.test(aesText), 'default scheme is V5/R6')
+ok(aesText.includes('/CFM /AESV3'), 'default uses AESV3 (AES-256)')
+ok(!aesText.includes('/V 2') && !aesText.includes('AESV3') === false, 'not legacy RC4 by default')
+ok(!aesText.includes('CLASSIFIED PAYLOAD'), 'content encrypted')
+
+// pdf.js interop: correct password opens, wrong rejected.
+let rej = false
+try { await openWith(aesBytes, 'nope') } catch { rej = true }
+ok(rej, 'AES-256: wrong password rejected')
+const okOpen = await openWith(aesBytes, 'pw-strong')
+ok(okOpen.pages === 1 && okOpen.text.includes('CLASSIFIED PAYLOAD'), 'AES-256: opens + decrypts with pdf.js')
+
+// Legacy RC4 still available on request and still interoperable.
+const rc4Bytes = new Uint8Array(await (await protectPDF(file(), 'pw-strong', { scheme: 'rc4' })).arrayBuffer())
+const rc4Text = new TextDecoder('latin1').decode(rc4Bytes)
+ok(/\/V 2\b/.test(rc4Text) && /\/R 3\b/.test(rc4Text), 'scheme:rc4 still produces V2/R3')
+const rc4Open = await openWith(rc4Bytes, 'pw-strong')
+ok(rc4Open.text.includes('CLASSIFIED PAYLOAD'), 'RC4 legacy: still opens with pdf.js')
+
+console.log(`\n${passed} passed, ${failed} failed`)
+process.exit(failed ? 1 : 0)
