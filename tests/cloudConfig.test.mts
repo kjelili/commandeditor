@@ -84,7 +84,7 @@ await ok('zero-config fallback panel exists and is honest', () => {
 await ok('no OAuth URL is built before the clientId guard', () => {
   // in each auth function the window.open(url) must come after if (!clientId)
   for (const fn of ['authGoogleDrive', 'authDropbox', 'authOneDrive']) {
-    const start = src.indexOf(`const ${fn} = () => {`)
+    const start = src.indexOf(`const ${fn} = async () => {`)
     assert.ok(start > -1, `${fn} not found`)
     const body = src.slice(start, src.indexOf('\n  };', start))
     const guard = body.indexOf('if (!clientId)')
